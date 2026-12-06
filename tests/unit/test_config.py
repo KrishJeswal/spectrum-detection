@@ -87,3 +87,24 @@ def test_wrong_scalar_type_rejected(tmp_path):
     data["data"]["seed"] = "zero"
     with pytest.raises(ConfigError, match="seed"):
         load_config(_write(tmp_path, data))
+
+
+def test_empty_file_rejected(tmp_path):
+    path = tmp_path / "empty.yaml"
+    path.write_text("")
+    with pytest.raises(ConfigError, match="mapping"):
+        load_config(path)
+
+
+def test_bool_is_not_an_int(tmp_path):
+    data = _default_dict()
+    data["data"]["seed"] = True
+    with pytest.raises(ConfigError, match="seed"):
+        load_config(_write(tmp_path, data))
+
+
+def test_malformed_yaml_rejected(tmp_path):
+    path = tmp_path / "broken.yaml"
+    path.write_text("paths: [unclosed\n")
+    with pytest.raises(ConfigError, match="YAML"):
+        load_config(path)

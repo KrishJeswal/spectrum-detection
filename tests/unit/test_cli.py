@@ -38,3 +38,19 @@ def test_missing_config_file_fails(tmp_path):
 def test_valid_config_reaches_group():
     result = runner.invoke(app, ["--config", str(DEFAULT), "data"])
     assert result.exit_code == 0
+
+
+def test_malformed_yaml_exits_cleanly(tmp_path):
+    bad = tmp_path / "broken.yaml"
+    bad.write_text("paths: [unclosed\n")
+    result = runner.invoke(app, ["--config", str(bad), "data"])
+    assert result.exit_code == 2
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "YAML" in result.output
+
+
+def test_directory_as_config_exits_cleanly(tmp_path):
+    result = runner.invoke(app, ["--config", str(tmp_path), "data"])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert str(tmp_path) in result.output

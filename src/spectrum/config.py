@@ -157,6 +157,9 @@ def _eval(raw: Any) -> EvalConfig:
 
 
 def load_config(path: str | Path) -> Config:
-    raw = yaml.safe_load(Path(path).read_text())
+    try:
+        raw = yaml.safe_load(Path(path).read_text())
+    except yaml.YAMLError as e:
+        raise ConfigError(f"invalid YAML: {e}") from e
     d = _check_keys("config", raw, Config)
     return Config(paths=_paths(d["paths"]), data=_data(d["data"]), eval=_eval(d["eval"]))

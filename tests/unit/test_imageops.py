@@ -104,3 +104,8 @@ def test_to_vit_input_rejects_wrong_shape():
         to_vit_input(np.zeros((32, 32), dtype=np.uint8))
     with pytest.raises(ValueError, match="uint8"):
         to_vit_input(np.zeros((32, 32, 3), dtype=np.float32))
+
+
+def test_degrade_refuses_to_upsample():
+    with pytest.raises(ValueError, match="upsample"):
+        degrade(Image.new("RGB", (32, 32)), Condition(64, None))

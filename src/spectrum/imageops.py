@@ -19,6 +19,8 @@ def encode_jpeg(img: Image.Image, quality: int) -> bytes:
 def degrade(img: Image.Image, cond: Condition) -> np.ndarray:
     if img.width != img.height:
         raise ValueError(f"expected a square image, got {img.width}x{img.height}")
+    if img.width < cond.resolution:
+        raise ValueError(f"refusing to upsample {img.width}px to {cond.resolution}px")
     small = img.convert("RGB").resize((cond.resolution, cond.resolution), Image.Resampling.BOX)
     if cond.jpeg_quality is None:
         return np.asarray(small)
