@@ -1,3 +1,4 @@
+import hashlib
 import io
 
 import numpy as np
@@ -72,11 +73,18 @@ def test_encoded_quantisation_tables_match_ijg_scaling(source, q):
         assert not im.info.get("progressive")
 
 
-def test_degrade_matches_decoded_encode(source):
-    small = source.resize((32, 32), Image.Resampling.BOX)
-    with Image.open(io.BytesIO(encode_jpeg(small, 75))) as im:
+@pytest.mark.parametrize("r", [32, 64, 128])
+@pytest.mark.parametrize("q", [90, 75, 50])
+def test_degrade_matches_decoded_encode(source, r, q):
+    small = source.resize((r, r), Image.Resampling.BOX)
+    with Image.open(io.BytesIO(encode_jpeg(small, q))) as im:
         expected = np.asarray(im.convert("RGB"))
-    assert np.array_equal(degrade(source, Condition(32, 75)), expected)
+    assert np.array_equal(degrade(source, Condition(r, q)), expected)
+
+
+def test_quality_levels_give_different_pixels(source):
+    outs = [degrade(source, Condition(64, q)).tobytes() for q in (90, 75, 50)]
+    assert len(set(outs)) == 3
 
 
 def test_degrade_converts_non_rgb_input(source):
@@ -109,3 +117,34 @@ def test_to_vit_input_rejects_wrong_shape():
 def test_degrade_refuses_to_upsample():
     with pytest.raises(ValueError, match="upsample"):
         degrade(Image.new("RGB", (32, 32)), Condition(64, None))
+
+
+# Regression digests produced by Pillow 13.0.0 / libjpeg-turbo 3.2.0. A mismatch means the
+# pixel pipeline changed (library upgrade or platform), so cached arrays are stale.
+GOLDEN = {
+    "r32_q50": "3dbf2849319cdfac8f59da501a5af6e682169a9566d126fbfb428241c7665f2c",
+    "r64_q75": "3f542b8f84ffe0dc9351c8e9f19dc33552233421b540a7fc1b3adaccca1c44fb",
+    "r128_q90": "db93dbe21ad3a8fd1a46e3cedfbb55729c602a106a6d0f625445611676cc0dc2",
+    "r64_qnone": "a5fdbb7b0f1be0ace51e04852fb144b764c752f918d1b7cbfc9a992595cef1bb",
+}
+GOLDEN_VIT_R32_Q75 = "07f6602f6ed7cc8c4e99496e4db00dfb80008bf0e7484bd3e1895d2fba507162"
+
+
+@pytest.fixture
+def golden_source() -> Image.Image:
+    y, x = np.mgrid[0:256, 0:256].astype(np.int64)
+    channels = [(x * y) % 256, (x * 7 + y * 13) % 256, (x ^ y) * 3 % 256]
+    return Image.fromarray(np.stack(channels, axis=-1).astype(np.uint8), "RGB")
+
+
+@pytest.mark.parametrize(
+    "cond", [Condition(32, 50), Condition(64, 75), Condition(128, 90), Condition(64, None)]
+)
+def test_degrade_output_matches_golden_digest(golden_source, cond):
+    digest = hashlib.sha256(degrade(golden_source, cond).tobytes()).hexdigest()
+    assert digest == GOLDEN[cond.id]
+
+
+def test_to_vit_input_matches_golden_digest(golden_source):
+    arr = to_vit_input(degrade(golden_source, Condition(32, 75)))
+    assert hashlib.sha256(arr.tobytes()).hexdigest() == GOLDEN_VIT_R32_Q75

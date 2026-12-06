@@ -31,7 +31,7 @@ def test_root_help_does_not_load_config(tmp_path):
 
 def test_missing_config_file_fails(tmp_path):
     result = runner.invoke(app, ["--config", str(tmp_path / "nope.yaml"), "data"])
-    assert result.exit_code != 0
+    assert result.exit_code == 2
     assert "nope.yaml" in result.output
 
 
