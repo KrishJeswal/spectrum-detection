@@ -107,11 +107,44 @@ def test_to_vit_input_is_bicubic_224(source, r):
     assert np.array_equal(out, expected)
 
 
-def test_to_vit_input_rejects_wrong_shape():
+@pytest.mark.parametrize(
+    "arr",
+    [
+        np.zeros((32, 32), dtype=np.uint8),
+        np.zeros((32, 32, 3), dtype=np.float32),
+        np.zeros((32, 32, 4), dtype=np.uint8),
+    ],
+)
+def test_to_vit_input_rejects_wrong_dtype_or_channels(arr):
     with pytest.raises(ValueError, match="uint8"):
-        to_vit_input(np.zeros((32, 32), dtype=np.uint8))
-    with pytest.raises(ValueError, match="uint8"):
-        to_vit_input(np.zeros((32, 32, 3), dtype=np.float32))
+        to_vit_input(arr)
+
+
+@pytest.mark.parametrize("shape", [(300, 100, 3), (64, 32, 3)])
+def test_to_vit_input_rejects_non_square(shape):
+    with pytest.raises(ValueError, match="square"):
+        to_vit_input(np.zeros(shape, dtype=np.uint8))
+
+
+def test_to_vit_input_rejects_larger_than_224():
+    with pytest.raises(ValueError, match="downsample"):
+        to_vit_input(np.zeros((256, 256, 3), dtype=np.uint8))
+
+
+@pytest.mark.parametrize("q", [None, 75])
+def test_outputs_are_writable(source, q):
+    small = degrade(source, Condition(64, q))
+    assert small.flags.writeable
+    assert to_vit_input(small).flags.writeable
+
+
+@pytest.mark.parametrize("r", [32, 64, 128])
+def test_box_downsample_is_block_mean(source, r):
+    f = 256 // r
+    arr = np.asarray(source).astype(np.float64)
+    block_mean = np.rint(arr.reshape(r, f, r, f, 3).mean(axis=(1, 3)))
+    out = degrade(source, Condition(r, None)).astype(np.float64)
+    assert np.abs(out - block_mean).max() <= 1
 
 
 def test_degrade_refuses_to_upsample():

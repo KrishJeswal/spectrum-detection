@@ -186,3 +186,27 @@ def test_non_ascii_path_loads_as_utf8(tmp_path):
     text = DEFAULT.read_text(encoding="utf-8").replace("raw: data/raw", "raw: data/rāw")
     path.write_bytes(text.encode("utf-8"))
     assert load_config(path).paths.raw == Path("data/rāw")
+
+
+def test_duplicate_yaml_key_rejected(tmp_path):
+    path = tmp_path / "cfg.yaml"
+    path.write_text(DEFAULT.read_text().replace("  seed: 0", "  seed: 0\n  seed: 7"))
+    with pytest.raises(ConfigError, match="duplicate key 'seed'"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [("data", "seed", 2**32), ("eval", "seeds", [0, 2**32])],
+)
+def test_seed_above_uint32_rejected(tmp_path, section, key, value):
+    data = _default_dict()
+    data[section][key] = value
+    with pytest.raises(ConfigError, match=key):
+        load_config(_write(tmp_path, data))
+
+
+def test_max_uint32_seed_allowed(tmp_path):
+    data = _default_dict()
+    data["data"]["seed"] = 2**32 - 1
+    assert load_config(_write(tmp_path, data)).data.seed == 2**32 - 1

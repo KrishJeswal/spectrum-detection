@@ -1,4 +1,5 @@
 import io
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,7 +31,7 @@ def test_installed_console_script_lists_groups():
         [str(SCRIPT), "--help"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout
     for group in ("data", "features", "eval", "report", "demo"):
-        assert group in out
+        assert re.search(rf"^\W*{group}\s", out, re.MULTILINE), group
 
 
 def test_installed_console_script_rejects_bad_config(tmp_path):

@@ -41,7 +41,7 @@ def main(
         typer.echo(f"config file not found: {config}", err=True)
         raise typer.Exit(code=2) from None
     except OSError as e:
-        typer.echo(f"cannot read config {config}: {e.strerror}", err=True)
+        typer.echo(f"cannot read config {config}: {e.strerror or e}", err=True)
         raise typer.Exit(code=2) from None
     except ConfigError as e:
         typer.echo(f"invalid config {config}: {e}", err=True)

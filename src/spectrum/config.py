@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Hashable
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,20 @@ import yaml
 
 class ConfigError(ValueError):
     pass
+
+
+_MAX_SEED = 2**32 - 1
+
+
+class _StrictLoader(yaml.SafeLoader):
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if isinstance(key, Hashable) and key in seen:
+                raise ConfigError(f"duplicate key {key!r} (line {key_node.start_mark.line + 1})")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
 
 
 @dataclass(frozen=True)
@@ -148,7 +163,7 @@ def _data(raw: Any) -> DataConfig:
     w = "data.jpeg_qualities"
     qualities = _unique(w, tuple(_quality(w, q) for q in _list(w, d["jpeg_qualities"])))
     return DataConfig(
-        seed=_int("data.seed", d["seed"], ge=0),
+        seed=_int("data.seed", d["seed"], ge=0, le=_MAX_SEED),
         source_size=source_size,
         n_train=_int("data.n_train", d["n_train"], ge=1),
         n_val=_int("data.n_val", d["n_val"], ge=1),
@@ -164,7 +179,7 @@ def _data(raw: Any) -> DataConfig:
 def _eval(raw: Any) -> EvalConfig:
     d = _check_keys("eval", raw, EvalConfig)
     w = "eval.seeds"
-    seeds = _unique(w, tuple(_int(w, s, ge=0) for s in _list(w, d["seeds"])))
+    seeds = _unique(w, tuple(_int(w, s, ge=0, le=_MAX_SEED) for s in _list(w, d["seeds"])))
     w = "eval.lr_C"
     lr_c = _unique(w, tuple(_float(w, c, gt=0) for c in _list(w, d["lr_C"])))
     w = "eval.mlp_hidden"
@@ -183,7 +198,7 @@ def _eval(raw: Any) -> EvalConfig:
 
 def load_config(path: str | Path) -> Config:
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        raw = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_StrictLoader)
     except UnicodeDecodeError as e:
         raise ConfigError(f"not valid UTF-8: {e}") from e
     except yaml.YAMLError as e:
