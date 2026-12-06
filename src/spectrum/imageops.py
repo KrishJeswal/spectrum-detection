@@ -10,8 +10,8 @@ VIT_SIZE = 224
 
 def encode_jpeg(img: Image.Image, quality: int) -> bytes:
     buf = io.BytesIO()
-    # 4:2:0, baseline, no table optimisation: matches the source datasets and keeps
-    # the quantisation tables a pure function of `quality`
+    # 4:2:0 baseline as in both source datasets (S1); default (unoptimised) Huffman
+    # tables. Quantisation tables depend only on `quality`.
     img.save(buf, format="JPEG", quality=quality, subsampling=2, optimize=False, progressive=False)
     return buf.getvalue()
 
