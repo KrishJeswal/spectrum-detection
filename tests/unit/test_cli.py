@@ -54,3 +54,11 @@ def test_directory_as_config_exits_cleanly(tmp_path):
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert str(tmp_path) in result.output
+
+
+def test_non_utf8_config_exits_cleanly(tmp_path):
+    bad = tmp_path / "bin.yaml"
+    bad.write_bytes(b"\xff\xfe\x00")
+    result = runner.invoke(app, ["--config", str(bad), "data"])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)

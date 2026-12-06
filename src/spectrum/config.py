@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,9 @@ class Config:
 def _check_keys(section: str, raw: Any, cls: type) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError(f"{section}: expected a mapping, got {type(raw).__name__}")
+    bad = [k for k in raw if not isinstance(k, str)]
+    if bad:
+        raise ConfigError(f"{section}: non-string key {bad[0]!r}")
     expected = {f.name for f in fields(cls)}
     unknown = sorted(set(raw) - expected)
     missing = sorted(expected - set(raw))
@@ -79,23 +83,43 @@ def _check_keys(section: str, raw: Any, cls: type) -> dict[str, Any]:
     return raw
 
 
-def _int(where: str, v: Any) -> int:
+def _int(where: str, v: Any, *, ge: int | None = None, le: int | None = None) -> int:
     # bool is a subclass of int; YAML `yes`/`true` must not pass as a number
     if isinstance(v, bool) or not isinstance(v, int):
         raise ConfigError(f"{where}: expected int, got {v!r}")
+    if (ge is not None and v < ge) or (le is not None and v > le):
+        raise ConfigError(f"{where}: {v} out of range [{ge}, {le}]")
     return v
 
 
-def _float(where: str, v: Any) -> float:
+def _float(
+    where: str,
+    v: Any,
+    *,
+    gt: float | None = None,
+    ge: float | None = None,
+    lt: float | None = None,
+) -> float:
     if isinstance(v, bool) or not isinstance(v, int | float):
         raise ConfigError(f"{where}: expected number, got {v!r}")
-    return float(v)
+    f = float(v)
+    if not math.isfinite(f):
+        raise ConfigError(f"{where}: expected a finite number, got {v!r}")
+    if (gt is not None and f <= gt) or (ge is not None and f < ge) or (lt is not None and f >= lt):
+        raise ConfigError(f"{where}: {v} out of range (gt={gt}, ge={ge}, lt={lt})")
+    return f
 
 
 def _list(where: str, v: Any) -> list[Any]:
     if not isinstance(v, list) or not v:
         raise ConfigError(f"{where}: expected a non-empty list, got {v!r}")
     return v
+
+
+def _unique[T](where: str, items: tuple[T, ...]) -> tuple[T, ...]:
+    if len(set(items)) != len(items):
+        raise ConfigError(f"{where}: duplicate values in {list(items)}")
+    return items
 
 
 def _quality(where: str, v: Any) -> int | None:
@@ -116,25 +140,22 @@ def _paths(raw: Any) -> PathsConfig:
 
 def _data(raw: Any) -> DataConfig:
     d = _check_keys("data", raw, DataConfig)
-    source_size = _int("data.source_size", d["source_size"])
-    resolutions = tuple(
-        _int("data.resolutions", r) for r in _list("data.resolutions", d["resolutions"])
+    source_size = _int("data.source_size", d["source_size"], ge=1)
+    w = "data.resolutions"
+    resolutions = _unique(
+        w, tuple(_int(w, r, ge=1, le=source_size) for r in _list(w, d["resolutions"]))
     )
-    for r in resolutions:
-        if not 0 < r <= source_size:
-            raise ConfigError(f"data.resolutions: {r} must be in 1..source_size ({source_size})")
-    qualities = tuple(
-        _quality("data.jpeg_qualities", q)
-        for q in _list("data.jpeg_qualities", d["jpeg_qualities"])
-    )
+    w = "data.jpeg_qualities"
+    qualities = _unique(w, tuple(_quality(w, q) for q in _list(w, d["jpeg_qualities"])))
     return DataConfig(
-        seed=_int("data.seed", d["seed"]),
+        seed=_int("data.seed", d["seed"], ge=0),
         source_size=source_size,
-        n_train=_int("data.n_train", d["n_train"]),
-        n_val=_int("data.n_val", d["n_val"]),
-        n_test=_int("data.n_test", d["n_test"]),
-        n_xtest=_int("data.n_xtest", d["n_xtest"]),
-        phash_max_distance=_int("data.phash_max_distance", d["phash_max_distance"]),
+        n_train=_int("data.n_train", d["n_train"], ge=1),
+        n_val=_int("data.n_val", d["n_val"], ge=1),
+        n_test=_int("data.n_test", d["n_test"], ge=1),
+        n_xtest=_int("data.n_xtest", d["n_xtest"], ge=1),
+        # 64-bit pHash: Hamming distance is in 0..64
+        phash_max_distance=_int("data.phash_max_distance", d["phash_max_distance"], ge=0, le=64),
         resolutions=resolutions,
         jpeg_qualities=qualities,
     )
@@ -142,23 +163,29 @@ def _data(raw: Any) -> DataConfig:
 
 def _eval(raw: Any) -> EvalConfig:
     d = _check_keys("eval", raw, EvalConfig)
+    w = "eval.seeds"
+    seeds = _unique(w, tuple(_int(w, s, ge=0) for s in _list(w, d["seeds"])))
+    w = "eval.lr_C"
+    lr_c = _unique(w, tuple(_float(w, c, gt=0) for c in _list(w, d["lr_C"])))
+    w = "eval.mlp_hidden"
+    hidden = _unique(w, tuple(_int(w, h, ge=1) for h in _list(w, d["mlp_hidden"])))
+    w = "eval.mlp_alpha"
+    alpha = _unique(w, tuple(_float(w, a, ge=0) for a in _list(w, d["mlp_alpha"])))
     return EvalConfig(
-        seeds=tuple(_int("eval.seeds", s) for s in _list("eval.seeds", d["seeds"])),
-        lr_C=tuple(_float("eval.lr_C", c) for c in _list("eval.lr_C", d["lr_C"])),
-        mlp_hidden=tuple(
-            _int("eval.mlp_hidden", h) for h in _list("eval.mlp_hidden", d["mlp_hidden"])
-        ),
-        mlp_alpha=tuple(
-            _float("eval.mlp_alpha", a) for a in _list("eval.mlp_alpha", d["mlp_alpha"])
-        ),
-        n_bootstrap=_int("eval.n_bootstrap", d["n_bootstrap"]),
-        ci_level=_float("eval.ci_level", d["ci_level"]),
+        seeds=seeds,
+        lr_C=lr_c,
+        mlp_hidden=hidden,
+        mlp_alpha=alpha,
+        n_bootstrap=_int("eval.n_bootstrap", d["n_bootstrap"], ge=1),
+        ci_level=_float("eval.ci_level", d["ci_level"], gt=0, lt=1),
     )
 
 
 def load_config(path: str | Path) -> Config:
     try:
-        raw = yaml.safe_load(Path(path).read_text())
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"not valid UTF-8: {e}") from e
     except yaml.YAMLError as e:
         raise ConfigError(f"invalid YAML: {e}") from e
     d = _check_keys("config", raw, Config)
