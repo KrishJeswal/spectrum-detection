@@ -1,4 +1,5 @@
 import io
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from spectrum.config import load_config
 from spectrum.imageops import degrade, to_vit_input
 
 ROOT = Path(__file__).parents[2]
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 SCRIPT = Path(sys.executable).parent / ("spectrum.exe" if sys.platform == "win32" else "spectrum")
 
 
@@ -26,10 +28,15 @@ def source_jpeg_file(tmp_path) -> Path:
     return path
 
 
-def test_installed_console_script_lists_groups():
+@pytest.mark.parametrize("forced_terminal", [False, True])
+def test_installed_console_script_lists_groups(forced_terminal):
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+    if forced_terminal:
+        env["GITHUB_ACTIONS"] = "true"  # makes Typer force rich styling, as on CI
     out = subprocess.run(
-        [str(SCRIPT), "--help"], cwd=ROOT, capture_output=True, text=True, check=True
+        [str(SCRIPT), "--help"], cwd=ROOT, env=env, capture_output=True, text=True, check=True
     ).stdout
+    out = ANSI.sub("", out)
     for group in ("data", "features", "eval", "report", "demo"):
         assert re.search(rf"^\W*{group}\s", out, re.MULTILINE), group
 
