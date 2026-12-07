@@ -1,6 +1,6 @@
-.dev/
-data/
-.claude/
+/.dev/
+/data/
+/.claude/
 .venv/
 __pycache__/
 .pytest_cache/
