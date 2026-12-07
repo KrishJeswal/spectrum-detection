@@ -72,3 +72,22 @@ def test_non_utf8_config_exits_cleanly(tmp_path):
     result = runner.invoke(app, ["--config", str(bad), "data"])
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
+
+
+def test_list_typed_yaml_key_exits_2(tmp_path):
+    text = DEFAULT.read_text(encoding="utf-8").replace("data:\n", "data:\n  ? [a, b]\n  : 1\n", 1)
+    bad = tmp_path / "listkey.yaml"
+    bad.write_text(text, encoding="utf-8")
+    result = runner.invoke(app, ["--config", str(bad), "data"])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert "unhashable" in result.output
+
+
+def test_non_dividing_resolution_exits_2(tmp_path):
+    text = DEFAULT.read_text(encoding="utf-8").replace("[32, 64, 128]", "[32, 100]")
+    bad = tmp_path / "res.yaml"
+    bad.write_text(text, encoding="utf-8")
+    result = runner.invoke(app, ["--config", str(bad), "data"])
+    assert result.exit_code == 2
+    assert "divide" in result.output

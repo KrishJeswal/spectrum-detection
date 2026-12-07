@@ -210,3 +210,69 @@ def test_max_uint32_seed_allowed(tmp_path):
     data = _default_dict()
     data["data"]["seed"] = 2**32 - 1
     assert load_config(_write(tmp_path, data)).data.seed == 2**32 - 1
+
+
+@pytest.mark.parametrize("resolutions", [[32, 100], [96], [255]])
+def test_resolution_must_divide_source_size(tmp_path, resolutions):
+    d = _default_dict()
+    d["data"]["resolutions"] = resolutions
+    with pytest.raises(ConfigError, match=r"data\.resolutions.*divide.*256"):
+        load_config(_write(tmp_path, d))
+
+
+def test_resolution_equal_to_source_size_allowed(tmp_path):
+    d = _default_dict()
+    d["data"]["resolutions"] = [1, 256]
+    assert load_config(_write(tmp_path, d)).data.resolutions == (1, 256)
+
+
+def _with_data_block(tmp_path: Path, data_lines: list[str]) -> Path:
+    text = DEFAULT.read_text(encoding="utf-8")
+    head, rest = text.split("data:\n", 1)
+    tail = rest[rest.index("\neval:") :]
+    path = tmp_path / "cfg.yaml"
+    path.write_text(head + "data:\n" + "\n".join(data_lines) + tail, encoding="utf-8")
+    return path
+
+
+DATA_LINES = [
+    "  seed: 0",
+    "  source_size: 256",
+    "  n_train: 20000",
+    "  n_val: 5000",
+    "  n_test: 10000",
+    "  n_xtest: 10000",
+    "  phash_max_distance: 4",
+    "  resolutions: [32, 64, 128]",
+    "  jpeg_qualities: [none, 90, 75, 50]",
+]
+
+
+@pytest.mark.parametrize(
+    "key_lines",
+    [["  ? [a, b]", "  : 1"], ["  ? {a: 1}", "  : 1"]],
+    ids=["list-key", "map-key"],
+)
+def test_unhashable_key_is_a_config_error(tmp_path, key_lines):
+    path = _with_data_block(tmp_path, [*DATA_LINES, *key_lines])
+    with pytest.raises(ConfigError, match=r"unhashable key.*line"):
+        load_config(path)
+
+
+def test_merge_key_supplies_values(tmp_path):
+    lines = ["  <<: {seed: 7, source_size: 256}", *DATA_LINES[2:]]
+    cfg = load_config(_with_data_block(tmp_path, lines))
+    assert cfg.data.seed == 7
+
+
+def test_explicit_key_overrides_merged_key(tmp_path):
+    lines = ["  <<: {seed: 7, n_train: 2}", *DATA_LINES]
+    cfg = load_config(_with_data_block(tmp_path, lines))
+    assert cfg.data.seed == 0
+    assert cfg.data.n_train == 20000
+
+
+def test_explicit_duplicate_still_rejected_alongside_merge(tmp_path):
+    lines = ["  <<: {n_val: 1}", *DATA_LINES, "  seed: 3"]
+    with pytest.raises(ConfigError, match="duplicate key 'seed'"):
+        load_config(_with_data_block(tmp_path, lines))

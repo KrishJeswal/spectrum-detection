@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Hashable
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -20,9 +19,18 @@ class _StrictLoader(yaml.SafeLoader):
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen: set[Any] = set()
         for key_node, _ in node.value:
+            # Merge keys (`<<`) are expanded by SafeLoader; only explicit keys count as
+            # duplicates, so an explicit key may still override a merged one.
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
             key = self.construct_object(key_node, deep=deep)
-            if isinstance(key, Hashable) and key in seen:
-                raise ConfigError(f"duplicate key {key!r} (line {key_node.start_mark.line + 1})")
+            line = key_node.start_mark.line + 1
+            try:
+                hash(key)
+            except TypeError:
+                raise ConfigError(f"unhashable key {key!r} (line {line})") from None
+            if key in seen:
+                raise ConfigError(f"duplicate key {key!r} (line {line})")
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
 
@@ -160,6 +168,10 @@ def _data(raw: Any) -> DataConfig:
     resolutions = _unique(
         w, tuple(_int(w, r, ge=1, le=source_size) for r in _list(w, d["resolutions"]))
     )
+    not_dividing = [r for r in resolutions if source_size % r]
+    if not_dividing:
+        # Otherwise BOX downsampling is no longer an exact block mean of the source pixels.
+        raise ConfigError(f"{w}: {not_dividing} must divide data.source_size {source_size}")
     w = "data.jpeg_qualities"
     qualities = _unique(w, tuple(_quality(w, q) for q in _list(w, d["jpeg_qualities"])))
     return DataConfig(
