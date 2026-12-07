@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -58,6 +59,61 @@ def data_download(
             typer.echo(f"{name}: {e}", err=True)
             raise typer.Exit(code=2) from None
         typer.echo(f"{name}: {status}")
+
+
+@data_app.command("build")
+def data_build(
+    ctx: typer.Context,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace a manifest that differs (invalidates images/)."),
+    ] = False,
+    workers: Annotated[
+        int, typer.Option("--workers", min=1, help="Processes for hashing. Default: CPU count.")
+    ] = os.cpu_count() or 1,
+) -> None:
+    """Scan, dedup, group-split and subsample into manifest.parquet + balance report."""
+    import json
+    from dataclasses import asdict
+
+    from spectrum.data.balance import format_report
+    from spectrum.data.ingest import build_manifest
+    from spectrum.data.manifest import file_sha256, id_hash, read_manifest, write_manifest
+
+    cfg: Config = ctx.obj
+    out = cfg.paths.processed
+    path = out / "manifest.parquet"
+    try:
+        df, rows = build_manifest(cfg.paths.raw, cfg.data, workers=workers)
+    except (ValueError, OSError) as e:
+        typer.echo(f"data build failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+
+    if path.exists() and read_manifest(path).equals(df):
+        status = "unchanged"
+    elif path.exists() and not force:
+        typer.echo(
+            f"{path} exists and differs from this build; rerun with --force "
+            "(degraded images and features built from the old manifest become invalid)",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    else:
+        write_manifest(df, path)
+        status = "written"
+
+    report = format_report(rows)
+    (out / "balance_report.txt").write_text(report, encoding="utf-8")
+    meta = {
+        "rows": df.height,
+        "counts": {s: int(n) for s, n in df.group_by("split", maintain_order=True).len().rows()},
+        "id_sha256": id_hash(df["image_id"]),
+        "file_sha256": file_sha256(path),
+        "data_config": asdict(cfg.data),
+    }
+    (out / "manifest.meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    typer.echo(report, nl=False)
+    typer.echo(f"manifest {status}: {path} ({df.height} rows, sha256 {meta['file_sha256'][:12]})")
 
 
 @app.callback()

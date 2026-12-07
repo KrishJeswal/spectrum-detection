@@ -8,6 +8,7 @@ dependencies = [
     "kagglehub>=1.0.3",
     "numpy>=2.5.5",
     "pillow==13.0.0",
+    "polars>=2.2.0",
     "pyyaml>=6.0.4",
     "typer>=0.29.3",
 ]

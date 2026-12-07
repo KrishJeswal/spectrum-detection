@@ -19,11 +19,15 @@ def md5_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def phash_of(path: Path) -> str:
+def phash_image(im: Image.Image) -> str:
     # imagehash resizes with its own LANCZOS; that's provenance only, never a model input,
     # so it doesn't break the single-resize rule in imageops.
+    return str(imagehash.phash(im))
+
+
+def phash_of(path: Path) -> str:
     with Image.open(path) as im:
-        return str(imagehash.phash(im))
+        return phash_image(im)
 
 
 def hamming(a: str, b: str) -> int:
