@@ -75,7 +75,7 @@ def extract(
     std: tuple[float, ...],
     device: str,
     batch_size: int = 64,
-    progress: Callable[[int], None] | None = None,
+    progress: Callable[[int], object] | None = None,
 ) -> np.ndarray:
     out = []
     for start in range(0, len(images), batch_size):

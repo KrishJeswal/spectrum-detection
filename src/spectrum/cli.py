@@ -206,6 +206,58 @@ def features_validate(
         raise typer.Exit(code=1)
 
 
+@features_app.command("vit")
+def features_vit(
+    ctx: typer.Context,
+    model: Annotated[str, typer.Option("--model", help="clip or imagenet.")],
+    cond: Annotated[
+        list[str] | None,
+        typer.Option("--cond", help="Condition id (repeatable). Default: all."),
+    ] = None,
+    device: Annotated[str, typer.Option("--device", help="auto, mps or cpu.")] = "auto",
+    batch_size: Annotated[int, typer.Option("--batch-size", min=1)] = 64,
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-extract features that fail validation.")
+    ] = False,
+) -> None:
+    """Extract frozen ViT features for each condition (resumable; skips valid outputs)."""
+    from spectrum.data.manifest import read_manifest
+    from spectrum.features import extract as extract_mod
+    from spectrum.features.store import FeatureError
+    from spectrum.features.vit import MODELS, pick_device
+
+    cfg: Config = ctx.obj
+    by_id = {c.id: c for c in cfg.conditions}
+    unknown = [c for c in cond or [] if c not in by_id]
+    if model not in MODELS or unknown:
+        typer.echo(
+            f"unknown model or condition: {model!r} {unknown}; models {list(MODELS)}, "
+            f"conditions {list(by_id)}",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    try:
+        dev = pick_device(device)
+        manifest = read_manifest(cfg.paths.processed / "manifest.parquet")
+        result = extract_mod.extract_vit(
+            cfg.paths.features,
+            cfg.paths.processed / "images",
+            manifest,
+            model,
+            [by_id[c] for c in cond] if cond else list(cfg.conditions),
+            dev,
+            batch_size=batch_size,
+            force=force,
+            loader=extract_mod.load_model,
+            show_progress=True,
+        )
+    except (FeatureError, ValueError, OSError) as e:
+        typer.echo(f"features vit failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for cid, status in result.items():
+        typer.echo(f"{cid}: {status}")
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
