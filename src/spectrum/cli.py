@@ -306,6 +306,22 @@ def features_dct(
         typer.echo(f"{cid}: {status}")
 
 
+@eval_app.command("run")
+def eval_run(ctx: typer.Context) -> None:
+    """Fit LR/MLP heads on every condition x feature set x seed; write results/metrics.parquet."""
+    from spectrum.eval.run import EvalError, run_eval
+    from spectrum.features.store import FeatureError
+
+    cfg: Config = ctx.obj
+    manifest = _manifest(cfg)
+    try:
+        df, run_dir = run_eval(cfg, manifest, log=typer.echo)
+    except (EvalError, FeatureError, ValueError, OSError) as e:
+        typer.echo(f"eval run failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    typer.echo(f"{df.height} rows -> {cfg.paths.results / 'metrics.parquet'}; run folder {run_dir}")
+
+
 @report_app.command("dct")
 def report_dct(
     ctx: typer.Context,
