@@ -147,3 +147,20 @@ def test_score_card_shows_probability_and_context(refs, scorer):
     assert "test AUC" in html
     assert "preliminary" in html.lower()
     assert "No score" in score_card(analyse(face(6), Condition(128, None), refs, None))
+
+
+def test_preview_shows_the_degraded_face_enlarged():
+    from spectrum.demo import preview_image
+
+    shown = preview_image(face(7), "32", "50")
+    assert shown is not None
+    assert shown.size == (256, 256)
+    small = degrade(to_square_source(face(7), 256), Condition(32, 50))
+    np.testing.assert_array_equal(np.asarray(shown)[::8, ::8], small)
+
+
+def test_preview_without_image_or_too_small_is_empty():
+    from spectrum.demo import preview_image
+
+    assert preview_image(None, "64", "75") is None
+    assert preview_image(face(8, size=90), "128", "none") is None
