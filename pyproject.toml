@@ -10,6 +10,7 @@ dependencies = [
     "pillow==13.0.0",
     "polars>=2.2.0",
     "pyyaml>=6.0.4",
+    "scipy>=1.18.1",
     "timm==1.0.31",
     "torch==2.15.0",
     "torchvision>=0.29.2",
@@ -35,6 +36,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["dtsp_dct_handoff"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "NPY", "PT", "RUF"]
