@@ -213,7 +213,12 @@ def git_state(root: Path) -> dict[str, Any]:
             ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
         ).stdout.strip()
         dirty = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=True
+            # Untracked files (this run's own outputs among them) don't make the tree dirty.
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return {"sha": "unknown", "dirty": None}
@@ -265,9 +270,10 @@ def run_eval(
     grid = grid_of(cfg)
     images_dir = cfg.paths.processed / "images"
     started = datetime.now(UTC)
+    git = git_state(repo_root)
     run_dir = new_run_dir(cfg.paths.results / "runs", started)
     write_text_atomic(run_dir / "config.json", _config_json(cfg))
-    write_text_atomic(run_dir / "git.json", json.dumps(git_state(repo_root), indent=2) + "\n")
+    write_text_atomic(run_dir / "git.json", json.dumps(git, indent=2) + "\n")
     log_file = run_dir / "log.jsonl"
 
     weights = {

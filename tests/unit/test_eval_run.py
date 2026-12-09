@@ -161,3 +161,29 @@ def test_cli_eval_run(eval_pipeline, monkeypatch):
     assert out.exit_code == 0, out.output
     assert "metrics.parquet" in out.output
     assert pl.read_parquet(cfg.paths.results / "metrics.parquet").height == 2 * 2 * 2 * 2
+
+
+def test_git_state_ignores_untracked_outputs(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "new.parquet").write_bytes(b"x")
+    state = run_mod.git_state(tmp_path)
+    assert len(state["sha"]) == 40
+    assert state["dirty"] is False
+    (tmp_path / "tracked.txt").write_text("a", encoding="utf-8")
+    git("add", "tracked.txt")
+    assert run_mod.git_state(tmp_path)["dirty"] is True
+
+
+def test_git_state_without_git(tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("no git")
+
+    monkeypatch.setattr(run_mod.subprocess, "run", boom)
+    assert run_mod.git_state(tmp_path) == {"sha": "unknown", "dirty": None}
