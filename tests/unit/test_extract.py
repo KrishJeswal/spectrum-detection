@@ -12,6 +12,7 @@ from spectrum.data.degrade import sidecar_path as image_sidecar
 from spectrum.features import extract as extract_mod
 from spectrum.features import vit as vit_mod
 from spectrum.features.extract import extract_vit, log_path
+from spectrum.features.registry import VIT_MODELS
 from spectrum.features.store import FeatureError, feature_path, feature_sidecar, validate_features
 from spectrum.features.vit import extract, normalisation
 
@@ -27,7 +28,7 @@ def standin_loader(calls: list[str] | None = None):
             "vit_tiny_patch16_224", pretrained=False, depth=1, embed_dim=768, num_heads=12
         ).eval()
         mean, std = normalisation(model)
-        return model, mean, std, {"model": "standin", "device": device}
+        return model, mean, std, {"model": VIT_MODELS[branch], "device": device}
 
     return load
 
@@ -48,7 +49,7 @@ def test_writes_every_condition_and_validates(pipeline_outputs):
         meta = json.loads(
             feature_sidecar(cfg.paths.features, "clip", cond).read_text(encoding="utf-8")
         )
-        assert meta["extractor"]["model"] == "standin"
+        assert meta["extractor"]["model"] == VIT_MODELS["clip"]
         assert meta["extractor"]["batch_size"] == 8
 
 
@@ -155,7 +156,7 @@ def test_run_log_records_timing(pipeline_outputs):
         assert e["seconds"] > 0
         assert e["images_per_s"] > 0
         assert e["device"] == "cpu"
-        assert e["model"] == "standin"
+        assert e["model"] == VIT_MODELS["clip"]
 
 
 def test_rejects_non_vit_branch(pipeline_outputs):

@@ -7,9 +7,12 @@ from typer.testing import CliRunner
 from spectrum.cli import app
 from spectrum.data.degrade import sidecar_path as image_sidecar
 from spectrum.data.manifest import id_hash
+from spectrum.features.dct import DEFAULT_PARAMS
+from spectrum.features.registry import VIT_MODELS
 from spectrum.features.store import (
     BRANCH_DIMS,
     FeatureError,
+    expected_extractor,
     feature_path,
     feature_sidecar,
     load_features,
@@ -19,7 +22,10 @@ from spectrum.features.store import (
 )
 
 runner = CliRunner()
-EXTRACTOR = {"name": "test", "version": "0", "params": {}}
+
+
+def extractor(branch: str) -> dict:
+    return {**expected_extractor(branch), "batch_size": 1}
 
 
 def feats(n: int, dim: int, seed: int = 0) -> np.ndarray:
@@ -36,7 +42,7 @@ def write(cfg, df, images, branch="clip", cond=None, arr=None):
         arr,
         df,
         images,
-        EXTRACTOR,
+        extractor(branch),
         source_array_sha256=source_hash(images, cond, df),
     )
     return cond, arr
@@ -65,7 +71,7 @@ def test_sidecar_carries_both_bindings(pipeline_outputs):
     assert meta["dim"] == 442
     assert meta["manifest_sha256"] == id_hash(df["image_id"])
     assert meta["source_array_sha256"] == image_meta["array_sha256"]
-    assert meta["extractor"] == EXTRACTOR
+    assert meta["extractor"] == extractor("dct")
     assert isinstance(meta["created_at"], str)
     assert not list(feature_path(cfg.paths.features, "dct", cond).parent.glob("*.tmp"))
 
@@ -99,7 +105,7 @@ def test_write_rejects_unknown_branch(pipeline_outputs):
             feats(df.height, 768),
             df,
             images,
-            EXTRACTOR,
+            extractor("clip"),
             source_array_sha256=source_hash(images, cfg.conditions[0], df),
         )
 
@@ -173,7 +179,7 @@ def test_write_refuses_when_source_changed_during_extraction(pipeline_outputs):
             feats(df.height, 768),
             df,
             images,
-            EXTRACTOR,
+            extractor("clip"),
             source_array_sha256="0" * 64,
         )
     assert validate_features(cfg.paths.features, "clip", cond, df, images) == ["not extracted"]
@@ -229,6 +235,52 @@ def test_validate_sidecar_fields(pipeline_outputs, edit, match):
     edit(meta)
     sc.write_text(json.dumps(meta), encoding="utf-8")
     assert match in problems(cfg, df, images, cond)
+
+
+def test_expected_extractor_identity():
+    assert expected_extractor("clip") == {"model": VIT_MODELS["clip"]}
+    assert expected_extractor("imagenet") == {"model": VIT_MODELS["imagenet"]}
+    assert expected_extractor("dct") == {"model": "dct", "params": DEFAULT_PARAMS.as_dict()}
+
+
+@pytest.mark.parametrize(
+    ("branch", "edit", "match"),
+    [
+        ("clip", lambda e: e.update(model="standin"), "extractor model"),
+        ("clip", lambda e: e.update(model=VIT_MODELS["imagenet"]), "extractor model"),
+        ("dct", lambda e: e["params"].update(eps=1e-8), "extractor params"),
+        ("dct", lambda e: e.pop("params"), "extractor params"),
+    ],
+    ids=["standin", "other-vit", "dct-eps", "dct-no-params"],
+)
+def test_validate_rejects_another_extractor(pipeline_outputs, branch, edit, match):
+    cfg, df, images = pipeline_outputs
+    cond, _ = write(cfg, df, images, branch=branch)
+    sc = feature_sidecar(cfg.paths.features, branch, cond)
+    meta = json.loads(sc.read_text(encoding="utf-8"))
+    edit(meta["extractor"])
+    sc.write_text(json.dumps(meta), encoding="utf-8")
+    assert match in problems(cfg, df, images, cond, branch)
+    with pytest.raises(FeatureError, match=match):
+        load_features(cfg.paths.features, branch, cond, df, images)
+
+
+def test_validate_accepts_an_explicit_identity(pipeline_outputs):
+    cfg, df, images = pipeline_outputs
+    cond, _ = write(cfg, df, images, branch="dct")
+    other = {"model": "dct", "params": {**DEFAULT_PARAMS.as_dict(), "eps": 1e-8}}
+    found = validate_features(cfg.paths.features, "dct", cond, df, images, identity=other)
+    assert "extractor params" in " ".join(found)
+
+
+def test_validate_sidecar_extractor_not_an_object(pipeline_outputs):
+    cfg, df, images = pipeline_outputs
+    cond, _ = write(cfg, df, images)
+    sc = feature_sidecar(cfg.paths.features, "clip", cond)
+    meta = json.loads(sc.read_text(encoding="utf-8"))
+    meta["extractor"] = "vit"
+    sc.write_text(json.dumps(meta), encoding="utf-8")
+    assert "extractor" in problems(cfg, df, images, cond)
 
 
 @pytest.mark.parametrize("content", ["{nope", "[]"])

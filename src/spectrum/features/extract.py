@@ -1,6 +1,6 @@
 import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -33,6 +33,15 @@ def load_model(branch: str, device: str) -> tuple[Any, Any, Any, dict[str, Any]]
     return load(branch, device)
 
 
+# Pixels per DCT chunk: 1024 images at r64. Larger resolutions get proportionally fewer rows so the
+# float64 working copies stay ~100 MB (phase 05 review R4).
+_DCT_CHUNK_PIXELS = 1024 * 64 * 64
+
+
+def chunk_rows(resolution: int, chunk: int) -> int:
+    return max(1, min(chunk, _DCT_CHUNK_PIXELS // (resolution * resolution)))
+
+
 def log_path(features_dir: Path, branch: str) -> Path:
     return features_dir / branch / "extract_log.jsonl"
 
@@ -47,12 +56,13 @@ def _extract_conditions(
     prepare: Callable[[], tuple[Compute, dict[str, Any]]],
     device: str,
     show_progress: bool,
+    identity: Mapping[str, object] | None = None,
 ) -> Status:
     status: Status = {}
     pending: list[Condition] = []
     invalid: list[str] = []
     for cond in conditions:
-        problems = validate_features(features_dir, branch, cond, manifest, images_dir)
+        problems = validate_features(features_dir, branch, cond, manifest, images_dir, identity)
         if not problems:
             status[cond.id] = "present"
         elif problems == ["not extracted"] or force:
@@ -152,6 +162,8 @@ def extract_dct(
     chunk: int = 1024,
     show_progress: bool = False,
 ) -> Status:
+    if chunk < 1:
+        raise FeatureError(f"chunk must be >= 1, got {chunk}")
     if params.dim != BRANCH_DIMS["dct"]:
         raise FeatureError(f"DCT params give dim {params.dim}, contract is {BRANCH_DIMS['dct']}")
     step = params.block * 2 ** (params.levels - 1)
@@ -162,8 +174,9 @@ def extract_dct(
     def prepare() -> tuple[Compute, dict[str, Any]]:
         def compute(images: np.ndarray, progress: Callable[[int], object]) -> np.ndarray:
             out = np.empty((len(images), params.dim), dtype=np.float32)
-            for start in range(0, len(images), chunk):
-                block = np.ascontiguousarray(images[start : start + chunk])
+            rows = chunk_rows(images.shape[1], chunk)
+            for start in range(0, len(images), rows):
+                block = np.ascontiguousarray(images[start : start + rows])
                 out[start : start + len(block)] = dct_features_batch(block, params)
                 progress(len(block))
             return out
@@ -171,5 +184,14 @@ def extract_dct(
         return compute, {"model": "dct", "params": params.as_dict(), "batch_size": chunk}
 
     return _extract_conditions(
-        features_dir, images_dir, manifest, "dct", conditions, force, prepare, "cpu", show_progress
+        features_dir,
+        images_dir,
+        manifest,
+        "dct",
+        conditions,
+        force,
+        prepare,
+        "cpu",
+        show_progress,
+        identity={"model": "dct", "params": params.as_dict()},
     )

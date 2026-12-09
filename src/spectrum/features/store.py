@@ -9,6 +9,8 @@ import polars as pl
 from spectrum.config import Condition
 from spectrum.data.degrade import DegradeError, image_array_sha256
 from spectrum.data.manifest import id_hash
+from spectrum.features.dct import DEFAULT_PARAMS
+from spectrum.features.registry import VIT_MODELS
 from spectrum.fsutil import write_atomic, write_text_atomic
 
 BRANCH_DIMS = {"clip": 768, "imagenet": 768, "dct": 442}
@@ -39,6 +41,13 @@ def _check_branch(branch: str) -> int:
     if branch not in BRANCH_DIMS:
         raise FeatureError(f"unknown branch {branch!r}; choose from {', '.join(BRANCH_DIMS)}")
     return BRANCH_DIMS[branch]
+
+
+def expected_extractor(branch: str) -> dict[str, object]:
+    _check_branch(branch)
+    if branch == "dct":
+        return {"model": "dct", "params": DEFAULT_PARAMS.as_dict()}
+    return {"model": VIT_MODELS[branch]}
 
 
 def source_hash(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> str:
@@ -98,12 +107,31 @@ def write_features(
     write_text_atomic(sidecar, json.dumps(meta, indent=2) + "\n")
 
 
+def _extractor_problems(
+    meta: dict[str, object], branch: str, identity: Mapping[str, object] | None
+) -> list[str]:
+    if "extractor" not in meta:
+        return []
+    got = meta["extractor"]
+    if not isinstance(got, dict):
+        return ["sidecar extractor is not a JSON object"]
+    # JSON round trip so tuples/ints compare the way the sidecar stored them.
+    want = json.loads(json.dumps(expected_extractor(branch) if identity is None else identity))
+    problems = []
+    for key, value in want.items():
+        if got.get(key) != value:
+            shown = "" if isinstance(value, dict) else f": {got.get(key)!r}, expected {value!r}"
+            problems.append(f"extractor {key} differs{shown}")
+    return problems
+
+
 def validate_features(
     features_dir: Path,
     branch: str,
     cond: Condition,
     manifest: pl.DataFrame,
     images_dir: Path,
+    identity: Mapping[str, object] | None = None,
 ) -> list[str]:
     dim = _check_branch(branch)
     path, sidecar = (
@@ -127,6 +155,7 @@ def validate_features(
         problems.append(f"sidecar branch {meta['branch']!r} != {branch!r}")
     if meta.get("dim", dim) != dim:
         problems.append(f"sidecar dim {meta['dim']} != {dim}")
+    problems.extend(_extractor_problems(meta, branch, identity))
     if "manifest_sha256" in meta and meta["manifest_sha256"] != id_hash(manifest["image_id"]):
         problems.append("manifest hash differs: features were built from another manifest")
     try:

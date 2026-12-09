@@ -1,11 +1,14 @@
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from spectrum.config import Config, ConfigError, load_config
 from spectrum.data import download
+
+if TYPE_CHECKING:
+    import polars as pl
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -27,6 +30,20 @@ features_app = _group("features", "Extract and validate ViT / DCT feature files.
 eval_app = _group("eval", "Train heads and evaluate across conditions.")
 report_app = _group("report", "Regenerate report figures from results/.")
 demo_app = _group("demo", "Run the Gradio demo.")
+
+
+def _manifest(cfg: Config) -> "pl.DataFrame":
+    from spectrum.data.manifest import read_manifest
+
+    path = cfg.paths.processed / "manifest.parquet"
+    if not path.exists():
+        typer.echo(f"{path} not found; run `spectrum data build` first", err=True)
+        raise typer.Exit(code=2)
+    try:
+        return read_manifest(path)
+    except (ValueError, OSError) as e:
+        typer.echo(f"cannot read {path}: {e}", err=True)
+        raise typer.Exit(code=2) from None
 
 
 @data_app.command("download")
@@ -176,7 +193,6 @@ def features_validate(
     ] = None,
 ) -> None:
     """Check feature files against the manifest and the degraded images (exit 1 if invalid)."""
-    from spectrum.data.manifest import read_manifest
     from spectrum.features.store import BRANCH_DIMS, validate_features
 
     cfg: Config = ctx.obj
@@ -189,12 +205,7 @@ def features_validate(
             err=True,
         )
         raise typer.Exit(code=2)
-    path = cfg.paths.processed / "manifest.parquet"
-    try:
-        manifest = read_manifest(path)
-    except (ValueError, OSError) as e:
-        typer.echo(f"cannot read {path}: {e}", err=True)
-        raise typer.Exit(code=2) from None
+    manifest = _manifest(cfg)
     failed = False
     for c in [by_id[c] for c in dict.fromkeys(cond)] if cond else cfg.conditions:
         problems = validate_features(
@@ -221,7 +232,6 @@ def features_vit(
     ] = False,
 ) -> None:
     """Extract frozen ViT features for each condition (resumable; skips valid outputs)."""
-    from spectrum.data.manifest import read_manifest
     from spectrum.features import extract as extract_mod
     from spectrum.features.registry import VIT_MODELS
     from spectrum.features.store import FeatureError
@@ -236,11 +246,11 @@ def features_vit(
             err=True,
         )
         raise typer.Exit(code=2)
+    manifest = _manifest(cfg)
     try:
         from spectrum.features.vit import pick_device
 
         dev = pick_device(device)
-        manifest = read_manifest(cfg.paths.processed / "manifest.parquet")
         result = extract_mod.extract_vit(
             cfg.paths.features,
             cfg.paths.processed / "images",
@@ -271,7 +281,6 @@ def features_dct(
     ] = False,
 ) -> None:
     """Extract 442-d multi-scale DCT features per condition on the CPU (resumable)."""
-    from spectrum.data.manifest import read_manifest
     from spectrum.features.extract import extract_dct
     from spectrum.features.store import FeatureError
 
@@ -285,7 +294,7 @@ def features_dct(
         result = extract_dct(
             cfg.paths.features,
             cfg.paths.processed / "images",
-            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            _manifest(cfg),
             [by_id[c] for c in dict.fromkeys(cond)] if cond else list(cfg.conditions),
             force=force,
             show_progress=True,
@@ -303,7 +312,6 @@ def report_dct(
     split: Annotated[str, typer.Option("--split", help="Manifest split to summarise.")] = "train",
 ) -> None:
     """Real-vs-fake DCT spectrum and coefficient heatmap figures per resolution."""
-    from spectrum.data.manifest import read_manifest
     from spectrum.features.store import FeatureError
     from spectrum.viz.dct import dct_figures
 
@@ -312,7 +320,7 @@ def report_dct(
         paths = dct_figures(
             cfg.paths.features,
             cfg.paths.processed / "images",
-            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            _manifest(cfg),
             cfg.conditions,
             cfg.paths.results / "figures",
             split=split,
@@ -329,7 +337,6 @@ def demo_train_dct(ctx: typer.Context) -> None:
     """Fit the demo's preliminary DCT-only scorer (logistic regression per condition)."""
     import json
 
-    from spectrum.data.manifest import read_manifest
     from spectrum.features.store import FeatureError
     from spectrum.fsutil import write_text_atomic
     from spectrum.scorer import train_dct_scorers
@@ -340,7 +347,7 @@ def demo_train_dct(ctx: typer.Context) -> None:
         model = train_dct_scorers(
             cfg.paths.features,
             cfg.paths.processed / "images",
-            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            _manifest(cfg),
             cfg.conditions,
             seed=cfg.data.seed,
         )

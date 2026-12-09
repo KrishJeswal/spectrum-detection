@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from spectrum.cli import app
 from spectrum.data.degrade import load_condition
 from spectrum.features.dct import DCTParams, dct_features_batch
-from spectrum.features.extract import extract_dct, log_path
+from spectrum.features.extract import chunk_rows, extract_dct, log_path
 from spectrum.features.store import FeatureError, feature_path, feature_sidecar, validate_features
 
 runner = CliRunner()
@@ -55,6 +55,44 @@ def test_chunking_does_not_change_features(dct_pipeline, tmp_path):
         np.load(feature_path(cfg.paths.features, "dct", cond)),
         np.load(feature_path(other, "dct", cond)),
     )
+
+
+def test_params_change_is_invalid_until_forced(dct_pipeline):
+    cfg, df, images, _ = dct_pipeline
+    cond = cfg.conditions[0]
+    run(cfg, df, images, conditions=[cond])
+    other = DCTParams(eps=1e-8)
+    with pytest.raises(FeatureError, match=r"extractor params.*--force"):
+        run(cfg, df, images, conditions=[cond], params=other)
+    assert run(cfg, df, images, conditions=[cond], params=other, force=True) == {cond.id: "written"}
+    got = np.load(feature_path(cfg.paths.features, "dct", cond))
+    ref = dct_features_batch(np.ascontiguousarray(load_condition(images, cond, df)), other)
+    np.testing.assert_array_equal(got, ref)
+    found = validate_features(cfg.paths.features, "dct", cond, df, images)
+    assert "extractor params" in " ".join(found)
+
+
+@pytest.mark.parametrize("chunk", [0, -1])
+def test_chunk_must_be_positive(dct_pipeline, chunk):
+    cfg, df, images, _ = dct_pipeline
+    with pytest.raises(FeatureError, match="chunk"):
+        run(cfg, df, images, conditions=[cfg.conditions[0]], chunk=chunk)
+
+
+@pytest.mark.parametrize(
+    ("r", "chunk", "rows"),
+    [(32, 1024, 1024), (64, 1024, 1024), (128, 1024, 256), (128, 10, 10), (512, 1024, 16)],
+)
+def test_chunk_rows_bound_pixels_per_chunk(r, chunk, rows):
+    assert chunk_rows(r, chunk) == rows
+
+
+def test_cli_without_manifest_points_to_data_build(make_config, raw_tree):
+    cfg_path = make_config(raw_tree)
+    for args in (["features", "dct"], ["features", "vit", "--model", "clip"]):
+        out = runner.invoke(app, ["-c", str(cfg_path), *args])
+        assert out.exit_code == 2
+        assert "spectrum data build" in out.output
 
 
 def test_rerun_present_subset_and_log(dct_pipeline):
