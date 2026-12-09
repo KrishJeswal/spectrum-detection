@@ -200,13 +200,16 @@ def test_failure_releases_tmp_mappings(built):
     rel = df["orig_path"][5]
     with Image.open(cfg.paths.raw / rel) as im:
         im.save(cfg.paths.raw / rel, quality=20)
-    with pytest.raises(DegradeError) as excinfo:
+    with pytest.raises(DegradeError, match="md5 differs") as excinfo:
         run(cfg, df, images)
     tb = excinfo.value.__traceback__
+    names = []
     while tb is not None:
+        names.append(tb.tb_frame.f_code.co_name)
         held = [k for k, v in tb.tb_frame.f_locals.items() if _memmaps_in(v)]
         assert held == [], (tb.tb_frame.f_code.co_name, held)
         tb = tb.tb_next
+    assert "_run_job" in names
     assert not list(images.glob("*.npy.tmp"))
 
 
@@ -235,3 +238,41 @@ def test_unreadable_sidecar_counts_as_stale(built, content):
     with pytest.raises(DegradeError, match=rf"{cond.id}.*--force"):
         run(cfg, df, images, conditions=[cond])
     assert run(cfg, df, images, conditions=[cond], force=True) == {cond.id: "written"}
+
+
+def test_finalize_failure_removes_remaining_tmps(built, monkeypatch):
+    cfg, df, _, images = built
+    from spectrum.data import degrade as degrade_mod
+
+    real = degrade_mod._array_sha256
+    seen: list[str] = []
+
+    def flaky(path):
+        seen.append(path.name)
+        if len(seen) == 2:
+            raise OSError("disk hiccup")
+        return real(path)
+
+    monkeypatch.setattr(degrade_mod, "_array_sha256", flaky)
+    with pytest.raises(OSError, match="disk hiccup"):
+        run(cfg, df, images)
+    assert not list(images.glob("*.tmp"))
+    first = cfg.conditions[0]
+    assert load_condition(images, first, df).shape[0] == df.height
+
+
+def test_preallocation_failure_removes_created_tmps(built, monkeypatch):
+    cfg, df, _, images = built
+    real = np.lib.format.open_memmap
+    count = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        count["n"] += 1
+        if count["n"] == 3:
+            raise OSError("no space left")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(np.lib.format, "open_memmap", flaky)
+    with pytest.raises(OSError, match="no space left"):
+        run(cfg, df, images)
+    assert not list(images.glob("*.tmp"))

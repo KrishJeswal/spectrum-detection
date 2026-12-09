@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,6 +11,7 @@ from spectrum.data.balance import BalanceRow, balance_report, lap_mean_array
 from spectrum.data.dedup import dedup_exact, md5_of, phash_groups, phash_image
 from spectrum.data.manifest import SCHEMA, SPLIT_ORDER, validate
 from spectrum.data.split import balanced_sample, group_split
+from spectrum.parallel import run_parallel
 
 # Labels come from folder names, never from the 140k CSVs, which encode 1 = real.
 PRIMARY_TRAIN: dict[str, int] = {
@@ -69,11 +69,7 @@ def inspect(path: Path) -> Inspected:
 
 
 def _inspect_all(raw_root: Path, images: Sequence[RawImage], workers: int) -> list[Inspected]:
-    paths = [raw_root / img.rel_path for img in images]
-    if workers <= 1:
-        return [inspect(p) for p in paths]
-    with ProcessPoolExecutor(max_workers=workers) as ex:
-        return list(ex.map(inspect, paths, chunksize=256))
+    return run_parallel(inspect, [raw_root / img.rel_path for img in images], workers, 256)
 
 
 def _check_sizes(images: Sequence[RawImage], info: Sequence[Inspected], size: int) -> None:

@@ -4,7 +4,6 @@ import json
 import os
 import traceback
 from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -16,6 +15,7 @@ from spectrum.config import Condition
 from spectrum.data.manifest import id_hash, rows_hash
 from spectrum.fsutil import write_text_atomic
 from spectrum.imageops import degrade
+from spectrum.parallel import run_parallel
 
 CHUNK = 256
 
@@ -119,41 +119,36 @@ def degrade_all(
 
     images_dir.mkdir(parents=True, exist_ok=True)
     tmps = [_tmp_path(images_dir, c) for c in pending]
-    for c, tmp in zip(pending, tmps, strict=True):
-        np.lib.format.open_memmap(tmp, mode="w+", dtype=np.uint8, shape=tuple(_shape(n, c)))
     rels, md5s = manifest["orig_path"].to_list(), manifest["md5"].to_list()
-    jobs = [
-        _Job(raw_root, rels[s : s + CHUNK], md5s[s : s + CHUNK], s, pending, tmps)
-        for s in range(0, n, CHUNK)
-    ]
     try:
-        if workers <= 1:
-            for job in jobs:
-                _run_job(job)
-        else:
-            with ProcessPoolExecutor(max_workers=workers) as ex:
-                list(ex.map(_run_job, jobs))
+        for c, tmp in zip(pending, tmps, strict=True):
+            np.lib.format.open_memmap(tmp, mode="w+", dtype=np.uint8, shape=tuple(_shape(n, c)))
+        jobs = [
+            _Job(raw_root, rels[s : s + CHUNK], md5s[s : s + CHUNK], s, pending, tmps)
+            for s in range(0, n, CHUNK)
+        ]
+        run_parallel(_run_job, jobs, workers)
+        for c, tmp in zip(pending, tmps, strict=True):
+            sidecar_path(images_dir, c).unlink(missing_ok=True)
+            os.replace(tmp, array_path(images_dir, c))
+            meta = {
+                "condition": c.id,
+                "shape": _shape(n, c),
+                "dtype": "uint8",
+                "manifest_id_sha256": id_hash(manifest["image_id"]),
+                "manifest_rows_sha256": manifest_rows,
+                "array_sha256": _array_sha256(array_path(images_dir, c)),
+            }
+            _write_json(sidecar_path(images_dir, c), meta)
+            result[c.id] = "written"
     except BaseException as e:
         # Frames kept alive by the traceback still hold the worker's memmaps; Windows can't
-        # delete a mapped file, so drop them before unlinking.
+        # delete a mapped file, so drop them before unlinking. Finished conditions keep their
+        # array + sidecar; an array without a sidecar is rebuilt on the next run.
         traceback.clear_frames(e.__traceback__)
         for tmp in tmps:
             tmp.unlink(missing_ok=True)
         raise
-
-    for c, tmp in zip(pending, tmps, strict=True):
-        sidecar_path(images_dir, c).unlink(missing_ok=True)
-        os.replace(tmp, array_path(images_dir, c))
-        meta = {
-            "condition": c.id,
-            "shape": _shape(n, c),
-            "dtype": "uint8",
-            "manifest_id_sha256": id_hash(manifest["image_id"]),
-            "manifest_rows_sha256": manifest_rows,
-            "array_sha256": _array_sha256(array_path(images_dir, c)),
-        }
-        _write_json(sidecar_path(images_dir, c), meta)
-        result[c.id] = "written"
     return {c.id: result[c.id] for c in conditions}
 
 
