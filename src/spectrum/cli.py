@@ -351,6 +351,23 @@ def eval_controls(
     typer.echo(f"written {out / 'controls.parquet'}, {out / 'controls_summary.parquet'}")
 
 
+@eval_app.command("deltas")
+def eval_deltas(ctx: typer.Context) -> None:
+    """Paired dAUC of dct+clip over each single branch -> results/deltas.parquet."""
+    from spectrum.eval.deltas import run_deltas
+    from spectrum.eval.run import EvalError
+    from spectrum.features.store import FeatureError
+
+    cfg: Config = ctx.obj
+    manifest = _manifest(cfg)
+    try:
+        df = run_deltas(cfg, manifest, log=typer.echo)
+    except (EvalError, FeatureError, ValueError, OSError) as e:
+        typer.echo(f"eval deltas failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    typer.echo(f"{df.height} rows -> {cfg.paths.results / 'deltas.parquet'}")
+
+
 @report_app.command("dct")
 def report_dct(
     ctx: typer.Context,
