@@ -14,7 +14,7 @@ def fail_on_zero_else_sleep(job: tuple[int, str]) -> int:
     i, marker_dir = job
     if i == 0:
         raise ValueError("job 0 failed")
-    time.sleep(0.2)
+    time.sleep(0.5)
     Path(marker_dir, f"{i}.done").write_text("x")
     return i
 
@@ -36,9 +36,10 @@ def test_first_failure_cancels_pending_jobs(tmp_path):
         run_parallel(fail_on_zero_else_sleep, jobs, workers=2)
     elapsed = time.perf_counter() - start
     done = len(list(tmp_path.glob("*.done")))
-    # Without cancellation all 39 sleeping jobs would run (~4 s on 2 workers).
+    # Without cancellation all 39 sleeping jobs would run (~10 s on 2 workers); the bounds leave
+    # room for slow process start-up on CI runners.
     assert done < 20
-    assert elapsed < 3.5
+    assert elapsed < 8
 
 
 def test_serial_failure_stops_immediately(tmp_path):

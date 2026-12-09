@@ -74,6 +74,9 @@ def test_app_builds_when_gradio_is_installed(refs):
 
 
 def test_cli_demo_run_launches_with_options(monkeypatch):
+    import sys
+    import types
+
     from typer.testing import CliRunner
 
     import spectrum.demo as demo_mod
@@ -85,6 +88,8 @@ def test_cli_demo_run_launches_with_options(monkeypatch):
         def launch(self, **kwargs):
             seen.update(kwargs)
 
+    # CI doesn't install the demo group; the CLI only needs `import gradio` to succeed here.
+    monkeypatch.setitem(sys.modules, "gradio", types.ModuleType("gradio"))
     monkeypatch.setattr(
         demo_mod, "build_app", lambda figures: seen.update(figures=figures) or FakeApp()
     )
@@ -93,7 +98,7 @@ def test_cli_demo_run_launches_with_options(monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen["server_port"] == 7861
     assert seen["share"] is False
-    assert str(seen["figures"]).endswith("results/figures")
+    assert Path(str(seen["figures"])).parts[-2:] == ("results", "figures")
 
 
 def test_cli_demo_without_gradio_explains(monkeypatch):
