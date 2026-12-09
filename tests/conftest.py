@@ -139,3 +139,48 @@ def make_pipeline(raw_tree, make_config):
 def pipeline_outputs(make_pipeline):
     cfg, df, images, _ = make_pipeline()
     return cfg, df, images
+
+
+EVAL_SIZES = {"n_train": 28, "n_val": 12, "n_test": 16, "n_xtest": 20}
+
+
+def _standin_vit(branch: str, device: str):
+    import timm
+    import torch
+
+    from spectrum.features.registry import VIT_MODELS
+    from spectrum.features.vit import normalisation
+
+    torch.manual_seed(0 if branch == "clip" else 1)
+    model = timm.create_model(
+        "vit_tiny_patch16_224", pretrained=False, depth=1, embed_dim=768, num_heads=12
+    ).eval()
+    mean, std = normalisation(model)
+    return model, mean, std, {"model": VIT_MODELS[branch], "device": device}
+
+
+@pytest.fixture
+def eval_sizes() -> dict[str, int]:
+    return dict(EVAL_SIZES)
+
+
+@pytest.fixture
+def eval_pipeline(make_pipeline):
+    # 32 px x {none, 75}, enough rows per split for MLP early stopping; ViT features from a
+    # seeded stand-in that reports the real model ids (so identity checks pass).
+    from spectrum.config import load_config
+    from spectrum.features.extract import extract_dct, extract_vit
+
+    cfg, df, images, cfg_path = make_pipeline(
+        resolutions=[32], jpeg_qualities=["none", 75], **EVAL_SIZES
+    )
+    text = cfg_path.read_text(encoding="utf-8")
+    text = text.replace("seeds: [0]", "seeds: [0, 1]").replace("lr_C: [1]", "lr_C: [0.01, 1]")
+    cfg_path.write_text(text, encoding="utf-8")
+    cfg = load_config(cfg_path)
+    extract_dct(cfg.paths.features, images, df, cfg.conditions)
+    for branch in ("clip", "imagenet"):
+        extract_vit(
+            cfg.paths.features, images, df, branch, cfg.conditions, "cpu", 16, loader=_standin_vit
+        )
+    return cfg, df, cfg_path

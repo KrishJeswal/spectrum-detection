@@ -322,6 +322,35 @@ def eval_run(ctx: typer.Context) -> None:
     typer.echo(f"{df.height} rows -> {cfg.paths.results / 'metrics.parquet'}; run folder {run_dir}")
 
 
+@eval_app.command("controls")
+def eval_controls(
+    ctx: typer.Context,
+    n_perm: Annotated[
+        int, typer.Option("--n-perm", min=2, help="Label permutations per condition.")
+    ] = 10,
+) -> None:
+    """Label-shuffle control (D-040) and lap_mean shortcut baseline -> results/controls*.parquet."""
+    from spectrum.eval.controls import run_controls
+    from spectrum.eval.run import EvalError
+    from spectrum.features.store import FeatureError
+
+    cfg: Config = ctx.obj
+    manifest = _manifest(cfg)
+    try:
+        _, summary = run_controls(cfg, manifest, n_perm=n_perm, log=typer.echo)
+    except (EvalError, FeatureError, ValueError, OSError) as e:
+        typer.echo(f"eval controls failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for row in summary.iter_rows(named=True):
+        typer.echo(
+            f"{row['condition']}: mean shuffle AUC {row['mean_auc']:.4f} "
+            f"[{row['lo']:.4f}, {row['hi']:.4f}] range {row['min_auc']:.4f}-{row['max_auc']:.4f} "
+            + ("pass" if row["pass"] else "FAIL")
+        )
+    out = cfg.paths.results
+    typer.echo(f"written {out / 'controls.parquet'}, {out / 'controls_summary.parquet'}")
+
+
 @report_app.command("dct")
 def report_dct(
     ctx: typer.Context,
