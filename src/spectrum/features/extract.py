@@ -12,17 +12,24 @@ from tqdm import tqdm
 from spectrum.config import Condition
 from spectrum.data.degrade import DegradeError, load_condition
 from spectrum.features.dct import DEFAULT_PARAMS, DCTParams, dct_features_batch
+from spectrum.features.registry import VIT_MODELS
 from spectrum.features.store import (
     BRANCH_DIMS,
     FeatureError,
     validate_features,
     write_features,
 )
-from spectrum.features.vit import MODELS, extract, load_model
 
 Loader = Callable[[str, str], tuple[Any, Any, Any, dict[str, Any]]]
 Compute = Callable[[np.ndarray, Callable[[int], object]], np.ndarray]
 Status = dict[str, Literal["present", "written"]]
+
+
+def load_model(branch: str, device: str) -> tuple[Any, Any, Any, dict[str, Any]]:
+    # torch/timm load only when ViT work is actually pending; the DCT path stays torch-free.
+    from spectrum.features.vit import load_model as load
+
+    return load(branch, device)
 
 
 def log_path(features_dir: Path, branch: str) -> Path:
@@ -98,10 +105,12 @@ def extract_vit(
     loader: Loader | None = None,
     show_progress: bool = False,
 ) -> Status:
-    if branch not in MODELS:
-        raise FeatureError(f"unknown ViT branch {branch!r}; choose from {', '.join(MODELS)}")
+    if branch not in VIT_MODELS:
+        raise FeatureError(f"unknown ViT branch {branch!r}; choose from {', '.join(VIT_MODELS)}")
 
     def prepare() -> tuple[Compute, dict[str, Any]]:
+        from spectrum.features.vit import extract
+
         model, mean, std, info = (loader or load_model)(branch, device)
 
         def compute(images: np.ndarray, progress: Callable[[int], object]) -> np.ndarray:

@@ -107,3 +107,15 @@ def test_resolution_too_small_for_the_pyramid_is_named(pipeline_outputs):
     cfg, df, images = pipeline_outputs
     with pytest.raises(FeatureError, match=r"multiple of 32.*r8_qnone"):
         extract_dct(cfg.paths.features, images, df, cfg.conditions)
+
+
+def test_dct_path_does_not_import_torch():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; import spectrum.features.extract, spectrum.features.dct, spectrum.viz.dct;"
+        "print('torch' in sys.modules, 'timm' in sys.modules)"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False False"

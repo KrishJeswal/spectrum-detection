@@ -6,12 +6,10 @@ import timm
 import torch
 from timm.data.config import resolve_model_data_config
 
+from spectrum.features.registry import VIT_MODELS
 from spectrum.imageops import VIT_SIZE, to_vit_input
 
-MODELS = {
-    "clip": "vit_base_patch16_clip_224.openai",
-    "imagenet": "vit_base_patch16_224.augreg_in21k_ft_in1k",
-}
+MODELS = VIT_MODELS
 
 Norm = tuple[tuple[float, float, float], tuple[float, float, float]]
 
