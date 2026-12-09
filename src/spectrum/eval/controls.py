@@ -13,6 +13,7 @@ from spectrum.eval.run import (
     Log,
     Split,
     eval_dir,
+    git_state,
     grid_of,
     score_condition,
     write_parquet,
@@ -80,6 +81,7 @@ def run_controls(
         for i, s in enumerate(EVAL_SETS)
     }
     y_test = split.labels[split.rows["test"]]
+    sha = git_state()["sha"]
     records = []
     for cond in conditions:
         for perm in range(n_perm):
@@ -94,12 +96,16 @@ def run_controls(
                 [HEAD],
                 [0],
                 grid,
-                cache,
+                cache / f"perm{perm:03d}",
                 labels=labels,
+                fit_sha=sha,
                 tag=f"label-shuffle:{cfg.data.seed}:{perm}",
             )
             ci = bootstrap_ci(y_test, rec["test"], weights["test"], rec["threshold"], level)
-            log(f"{cond.id} shuffle {perm}: test AUC {ci['auc']:.4f} {rec['params']}")
+            log(
+                f"{cond.id} shuffle {perm}: test AUC {ci['auc']:.4f} {rec['params']}"
+                + (" (cached)" if rec["cached"] else "")
+            )
             records.append(
                 {
                     "kind": "label_shuffle",
@@ -127,11 +133,13 @@ def _lap_mean_rows(
 ) -> pl.DataFrame:
     # Shortcut baseline (phase 02): a per-image noise statistic of the source, no model.
     lap = manifest["lap_mean"].to_numpy().astype(np.float64)
+    va = split.rows["val"]
+    threshold = youden_threshold(split.labels[va], lap[va])
     rows = []
     for s in EVAL_SETS:
         idx = split.rows[s]
         y = split.labels[idx]
-        ci = bootstrap_ci(y, lap[idx], weights[s], youden_threshold(y, lap[idx]), level)
+        ci = bootstrap_ci(y, lap[idx], weights[s], threshold, level)
         rows.append(
             {
                 "kind": "shortcut_lap_mean",

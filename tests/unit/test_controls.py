@@ -75,6 +75,9 @@ def test_rerun_is_cached_and_identical(eval_pipeline):
     lines: list[str] = []
     second, _ = run_controls(cfg, df, n_perm=2, log=lines.append)
     assert second.equals(first)
+    fits = [line for line in lines if " shuffle " in line]
+    assert fits
+    assert all(line.endswith("(cached)") for line in fits)
 
 
 def test_cli_eval_controls(eval_pipeline):

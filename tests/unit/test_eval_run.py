@@ -146,6 +146,7 @@ def test_missing_features_are_refused(make_pipeline, eval_sizes, tmp_path):
     cfg, df, _, _ = make_pipeline(resolutions=[32], jpeg_qualities=["none"], **eval_sizes)
     with pytest.raises(FeatureError, match="not extracted"):
         run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+    assert not (cfg.paths.results / "runs").exists()
 
 
 def test_split_requires_every_split(eval_pipeline):
@@ -200,3 +201,68 @@ def test_corrupt_cache_file_is_refitted(eval_pipeline, tmp_path):
     assert not s0.endswith("(cached)")
     with np.load(path) as z:
         assert z["test"].shape == (len(Split.of(df).rows["test"]),)
+
+
+def _lr_line(lines, cfg):
+    (line,) = [x for x in lines if x.startswith(f"{cfg.conditions[0].id} dct lr s0")]
+    return line
+
+
+@pytest.mark.parametrize("change", ["label", "split", "version"])
+def test_cache_is_bound_to_labels_split_and_code_version(
+    eval_pipeline, tmp_path, monkeypatch, change
+):
+    cfg, df, _ = eval_pipeline
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    if change == "label":
+        test_rows = Split.of(df).rows["test"]
+        a, b = (int(i) for i in test_rows[[0, -1]])
+        labels = df["label"].to_list()
+        labels[a], labels[b] = labels[b], labels[a]
+        df = df.with_columns(pl.Series("label", labels, dtype=df["label"].dtype))
+    elif change == "split":
+        split = Split.of(df)
+        a, b = int(split.rows["test"][0]), int(split.rows["xtest"][0])
+        s = df["split"].to_list()
+        s[a], s[b] = s[b], s[a]
+        df = df.with_columns(pl.Series("split", s, dtype=df["split"].dtype))
+    else:
+        monkeypatch.setattr(run_mod, "CACHE_VERSION", run_mod.CACHE_VERSION + 1)
+    lines: list[str] = []
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    assert not _lr_line(lines, cfg).endswith("(cached)")
+
+
+def test_truncated_cache_file_is_refitted(eval_pipeline, tmp_path):
+    cfg, df, _ = eval_pipeline
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    path = cache_path(eval_dir(cfg), cfg.conditions[0], "dct", "lr", 0)
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
+    lines: list[str] = []
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    assert not _lr_line(lines, cfg).endswith("(cached)")
+
+
+def test_log_records_fit_commit_and_reused_lr(eval_pipeline, tmp_path, monkeypatch):
+    cfg, df, _ = eval_pipeline
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "a" * 40, "dirty": False})
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "b" * 40, "dirty": False})
+    _, run_dir = run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
+    entries = [json.loads(x) for x in (run_dir / "log.jsonl").read_text().splitlines()]
+    assert {e["fit_sha"] for e in entries} == {"a" * 40}
+    assert [e["reused"] for e in entries if e["condition"] == cfg.conditions[0].id] == [False, True]
+
+
+def test_git_state_counts_untracked_source_as_dirty(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "new_module.py").write_text("x = 1\n", encoding="utf-8")
+    assert run_mod.git_state(tmp_path / "src")["dirty"] is True

@@ -3,6 +3,7 @@ import hashlib
 import json
 import subprocess
 import time
+import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,9 +11,10 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+import sklearn
 
 from spectrum.config import Condition, Config
-from spectrum.data.manifest import id_hash
+from spectrum.data.manifest import file_sha256, id_hash
 from spectrum.eval.bootstrap import bootstrap_ci, cluster_weights
 from spectrum.eval.heads import HEADS, Fit, Grid, fit_head, score, standardise
 from spectrum.features.store import (
@@ -31,6 +33,9 @@ FEATURE_SETS: dict[str, tuple[str, ...]] = {
 }
 EVAL_SETS = ("test", "xtest")
 METRIC_COLUMNS = [f"{m}{s}" for m in ("auc", "eer", "acc") for s in ("", "_lo", "_hi")]
+# Bump when heads, standardisation, scoring or the threshold rule change: cached scores made by
+# older code are then refitted.
+CACHE_VERSION = 2
 
 Log = Callable[[str], object]
 
@@ -71,14 +76,6 @@ def cache_path(cache_dir: Path, cond: Condition, feature_set: str, head: str, se
     return cache_dir / cond.id / f"{feature_set}__{head}__s{seed}.npz"
 
 
-def _file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(1 << 22):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _binding(
     branch_hashes: dict[str, str],
     feature_set: str,
@@ -86,11 +83,15 @@ def _binding(
     seed: int,
     grid: Grid,
     manifest: pl.DataFrame,
+    labels: np.ndarray,
     tag: str,
 ) -> str:
-    # Cached scores are reused only for the same manifest, feature arrays, grid, head and seed.
     payload = [
+        CACHE_VERSION,
+        sklearn.__version__,
         id_hash(manifest["image_id"]),
+        hashlib.sha256("\n".join(manifest["split"].to_list()).encode()).hexdigest(),
+        hashlib.sha256(np.ascontiguousarray(labels, dtype=np.int64).tobytes()).hexdigest(),
         [branch_hashes[b] for b in FEATURE_SETS[feature_set]],
         feature_set,
         head,
@@ -124,7 +125,7 @@ def _read_cache(path: Path, binding: str) -> dict[str, Any] | None:
             if meta.get("binding") != binding:
                 return None
             return {**meta, **{s: np.array(z[s]) for s in EVAL_SETS}}
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
         return None
 
 
@@ -138,9 +139,11 @@ def _write_cache(path: Path, meta: dict[str, Any], scores: dict[str, np.ndarray]
     write_atomic(path, save)
 
 
-def _fit_meta(fit: Fit, seconds: float, binding: str) -> dict[str, Any]:
+def _fit_meta(fit: Fit, seconds: float, binding: str, fit_sha: str, reused: bool) -> dict[str, Any]:
     return {
         "binding": binding,
+        "fit_sha": fit_sha,
+        "reused": reused,
         "params": fit.params,
         "val_auc": fit.val_auc,
         "threshold": fit.threshold,
@@ -163,23 +166,23 @@ def score_condition(
     cache_dir: Path,
     labels: np.ndarray | None = None,
     tag: str = "",
+    fit_sha: str = "unknown",
 ) -> Iterator[dict[str, Any]]:
     """Yield one record per (feature set, head, seed): fit meta + test/xtest scores, from the
     cache when it is bound to the same inputs. `labels` overrides train/val labels (controls;
     give them a distinct `tag` and cache_dir)."""
     y = split.labels if labels is None else labels
     tr, va = split.rows["train"], split.rows["val"]
-    hashes: dict[str, str] = {}
-    for branch in dict.fromkeys(b for fs in feature_sets for b in FEATURE_SETS[fs]):
-        problems = validate_features(features_dir, branch, cond, manifest, images_dir)
-        if problems:
-            raise FeatureError(f"{branch}/{cond.id}: {'; '.join(problems)}")
-        hashes[branch] = _file_sha256(feature_path(features_dir, branch, cond))
+    check_features(features_dir, images_dir, manifest, [cond], feature_sets)
+    hashes = {
+        b: file_sha256(feature_path(features_dir, b, cond))
+        for b in dict.fromkeys(b for fs in feature_sets for b in FEATURE_SETS[fs])
+    }
     for fs in feature_sets:
         todo = []
         for head in heads:
             for seed in seeds:
-                binding = _binding(hashes, fs, head, seed, grid, manifest, tag)
+                binding = _binding(hashes, fs, head, seed, grid, manifest, y, tag)
                 path = cache_path(cache_dir, cond, fs, head, seed)
                 cached = _read_cache(path, binding)
                 if cached is not None:
@@ -194,32 +197,52 @@ def score_condition(
         lr_fit: tuple[Fit, float] | None = None
         for head, seed, binding, path in todo:
             start = time.perf_counter()
-            if head == "lr" and lr_fit is not None:
-                fit, seconds = lr_fit  # LR (lbfgs) is deterministic: one fit serves every seed.
+            reused = head == "lr" and lr_fit is not None
+            if reused:
+                assert lr_fit is not None
+                fit, seconds = (
+                    lr_fit[0],
+                    0.0,
+                )  # LR (lbfgs) is deterministic: one fit serves every seed.
             else:
                 fit = fit_head(head, z_tr, y[tr], z_va, y[va], grid, seed)
                 seconds = time.perf_counter() - start
                 if head == "lr":
                     lr_fit = (fit, seconds)
             scores = {s: score(fit, z) for s, z in zip(EVAL_SETS, z_eval, strict=True)}
-            meta = _fit_meta(fit, seconds, binding)
+            meta = _fit_meta(fit, seconds, binding, fit_sha, reused)
             _write_cache(path, meta, scores)
             yield {"feature_set": fs, "head": head, "seed": seed, "cached": False, **meta, **scores}
 
 
-def git_state(root: Path) -> dict[str, Any]:
+def check_features(
+    features_dir: Path,
+    images_dir: Path,
+    manifest: pl.DataFrame,
+    conditions: Sequence[Condition],
+    feature_sets: Sequence[str],
+) -> None:
+    for cond in conditions:
+        for branch in dict.fromkeys(b for fs in feature_sets for b in FEATURE_SETS[fs]):
+            problems = validate_features(features_dir, branch, cond, manifest, images_dir)
+            if problems:
+                raise FeatureError(f"{branch}/{cond.id}: {'; '.join(problems)}")
+
+
+def git_state(root: Path | None = None) -> dict[str, Any]:
+    """Commit of the repo holding `root` (default: this package's checkout, not the cwd)."""
+    root = Path(__file__).resolve().parent if root is None else root
+
+    def git(*args: str, cwd: Path) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
     try:
-        sha = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        dirty = subprocess.run(
-            # Untracked files (this run's own outputs among them) don't make the tree dirty.
-            ["git", "status", "--porcelain", "--untracked-files=no"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
+        top = Path(git("rev-parse", "--show-toplevel", cwd=root))
+        sha = git("rev-parse", "HEAD", cwd=top)
+        # Untracked sources count; the run's own outputs under results/ and data/ don't.
+        dirty = git("status", "--porcelain", "--", ".", ":!results", ":!data", cwd=top)
     except (OSError, subprocess.CalledProcessError):
         return {"sha": "unknown", "dirty": None}
     return {"sha": sha, "dirty": bool(dirty)}
@@ -256,7 +279,7 @@ def run_eval(
     conditions: Sequence[Condition] | None = None,
     feature_sets: Sequence[str] | None = None,
     heads: Sequence[str] = HEADS,
-    repo_root: Path = Path(),
+    repo_root: Path | None = None,
     log: Log = print,
 ) -> tuple[pl.DataFrame, Path]:
     conditions = list(cfg.conditions if conditions is None else conditions)
@@ -269,6 +292,7 @@ def run_eval(
     split = Split.of(manifest)
     grid = grid_of(cfg)
     images_dir = cfg.paths.processed / "images"
+    check_features(cfg.paths.features, images_dir, manifest, conditions, feature_sets)
     started = datetime.now(UTC)
     git = git_state(repo_root)
     run_dir = new_run_dir(cfg.paths.results / "runs", started)
@@ -296,11 +320,14 @@ def run_eval(
             cfg.eval.seeds,
             grid,
             eval_dir(cfg),
+            fit_sha=git["sha"],
         ):
             entry = {
                 "condition": cond.id,
                 **{k: rec[k] for k in ("feature_set", "head", "seed", "cached", "params")},
                 **{k: rec[k] for k in ("val_auc", "n_iter", "seconds")},
+                "fit_sha": rec.get("fit_sha", "unknown"),
+                "reused": rec.get("reused", False),
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
             }
             with log_file.open("a", encoding="utf-8", newline="\n") as f:

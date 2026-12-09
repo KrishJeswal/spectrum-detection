@@ -11,6 +11,7 @@ from spectrum.eval.run import (
     Log,
     Split,
     eval_dir,
+    git_state,
     grid_of,
     score_condition,
     write_parquet,
@@ -49,6 +50,7 @@ def run_deltas(
         for i, s in enumerate(EVAL_SETS)
         for seed in seeds
     }
+    sha = git_state()["sha"]
     rows = []
     for cond in conditions:
         recs = {
@@ -64,6 +66,7 @@ def run_deltas(
                 seeds,
                 grid_of(cfg),
                 eval_dir(cfg),
+                fit_sha=sha,
             )
         }
         for head in heads:
