@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import traceback
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -12,7 +13,8 @@ import polars as pl
 from PIL import Image
 
 from spectrum.config import Condition
-from spectrum.data.manifest import id_hash
+from spectrum.data.manifest import id_hash, rows_hash
+from spectrum.fsutil import write_text_atomic
 from spectrum.imageops import degrade
 
 CHUNK = 256
@@ -39,14 +41,19 @@ def _shape(n: int, cond: Condition) -> list[int]:
 
 
 def _status(
-    images_dir: Path, cond: Condition, n: int, manifest_id: str
+    images_dir: Path, cond: Condition, n: int, manifest_rows: str
 ) -> Literal["present", "absent", "stale"]:
     # The sidecar is written last, so an array without one is an interrupted build.
     sc = sidecar_path(images_dir, cond)
     if not sc.exists() or not array_path(images_dir, cond).exists():
         return "absent"
-    meta = json.loads(sc.read_text(encoding="utf-8"))
-    if meta.get("manifest_id_sha256") != manifest_id or meta.get("shape") != _shape(n, cond):
+    try:
+        meta = json.loads(sc.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "stale"
+    if not isinstance(meta, dict):
+        return "stale"
+    if meta.get("manifest_rows_sha256") != manifest_rows or meta.get("shape") != _shape(n, cond):
         return "stale"
     return "present"
 
@@ -83,9 +90,7 @@ def _array_sha256(path: Path) -> str:
 
 
 def _write_json(path: Path, obj: object) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps(obj, indent=2) + "\n")
 
 
 def degrade_all(
@@ -97,12 +102,13 @@ def degrade_all(
     force: bool = False,
 ) -> dict[str, Literal["present", "written"]]:
     n = manifest.height
-    manifest_id = id_hash(manifest["image_id"])
-    status = {c.id: _status(images_dir, c, n, manifest_id) for c in conditions}
+    manifest_rows = rows_hash(manifest)
+    status = {c.id: _status(images_dir, c, n, manifest_rows) for c in conditions}
     stale = [cid for cid, s in status.items() if s == "stale"]
     if stale and not force:
         raise DegradeError(
-            f"{', '.join(stale)}: built from a different manifest; rerun with --force"
+            f"{', '.join(stale)}: built from a different manifest (or unreadable sidecar); "
+            "rerun with --force"
         )
     pending = [c for c in conditions if status[c.id] != "present"]
     result: dict[str, Literal["present", "written"]] = {
@@ -127,7 +133,10 @@ def degrade_all(
         else:
             with ProcessPoolExecutor(max_workers=workers) as ex:
                 list(ex.map(_run_job, jobs))
-    except BaseException:
+    except BaseException as e:
+        # Frames kept alive by the traceback still hold the worker's memmaps; Windows can't
+        # delete a mapped file, so drop them before unlinking.
+        traceback.clear_frames(e.__traceback__)
         for tmp in tmps:
             tmp.unlink(missing_ok=True)
         raise
@@ -139,7 +148,8 @@ def degrade_all(
             "condition": c.id,
             "shape": _shape(n, c),
             "dtype": "uint8",
-            "manifest_id_sha256": manifest_id,
+            "manifest_id_sha256": id_hash(manifest["image_id"]),
+            "manifest_rows_sha256": manifest_rows,
             "array_sha256": _array_sha256(array_path(images_dir, c)),
         }
         _write_json(sidecar_path(images_dir, c), meta)
@@ -148,7 +158,7 @@ def degrade_all(
 
 
 def load_condition(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> np.memmap:
-    status = _status(images_dir, cond, manifest.height, id_hash(manifest["image_id"]))
+    status = _status(images_dir, cond, manifest.height, rows_hash(manifest))
     if status == "absent":
         raise DegradeError(f"{cond.id}: not built; run `spectrum data degrade`")
     if status == "stale":

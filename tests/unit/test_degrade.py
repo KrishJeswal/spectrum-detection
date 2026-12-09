@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pytest
 from PIL import Image
 from typer.testing import CliRunner
@@ -93,8 +94,9 @@ def test_leftover_tmp_is_replaced(built):
     cond = cfg.conditions[0]
     images.mkdir(parents=True)
     array_path(images, cond).with_suffix(".npy.tmp").write_bytes(b"partial")
-    run(cfg, df, images, conditions=[cond])
+    assert run(cfg, df, images, conditions=[cond]) == {cond.id: "written"}
     assert not array_path(images, cond).with_suffix(".npy.tmp").exists()
+    assert load_condition(images, cond, df).shape[0] == df.height
 
 
 def test_stale_array_refused_without_force(built):
@@ -181,3 +183,55 @@ def test_cli_corrupt_manifest_exits_2(built):
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert "cannot read manifest" in result.output
+
+
+def _memmaps_in(value: object) -> bool:
+    if isinstance(value, np.memmap):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_memmaps_in(v) for v in value)
+    return False
+
+
+def test_failure_releases_tmp_mappings(built):
+    # Windows can't delete a file that is still memory-mapped; frames kept alive by the
+    # traceback must not hold the tmp memmaps.
+    cfg, df, _, images = built
+    rel = df["orig_path"][5]
+    with Image.open(cfg.paths.raw / rel) as im:
+        im.save(cfg.paths.raw / rel, quality=20)
+    with pytest.raises(DegradeError) as excinfo:
+        run(cfg, df, images)
+    tb = excinfo.value.__traceback__
+    while tb is not None:
+        held = [k for k, v in tb.tb_frame.f_locals.items() if _memmaps_in(v)]
+        assert held == [], (tb.tb_frame.f_code.co_name, held)
+        tb = tb.tb_next
+    assert not list(images.glob("*.npy.tmp"))
+
+
+def test_changed_source_bytes_make_arrays_stale(built):
+    cfg, df, _, images = built
+    cond = cfg.conditions[0]
+    run(cfg, df, images, conditions=[cond])
+    changed = df.with_columns(
+        pl.when(pl.int_range(pl.len()) == 0)
+        .then(pl.lit("0" * 32))
+        .otherwise(pl.col("md5"))
+        .alias("md5")
+    )
+    with pytest.raises(DegradeError, match=rf"{cond.id}.*--force"):
+        run(cfg, changed, images, conditions=[cond])
+    with pytest.raises(DegradeError, match="different manifest"):
+        load_condition(images, cond, changed)
+
+
+@pytest.mark.parametrize("content", ["{not json", "[]", '"text"'])
+def test_unreadable_sidecar_counts_as_stale(built, content):
+    cfg, df, _, images = built
+    cond = cfg.conditions[0]
+    run(cfg, df, images, conditions=[cond])
+    sidecar_path(images, cond).write_text(content, encoding="utf-8")
+    with pytest.raises(DegradeError, match=rf"{cond.id}.*--force"):
+        run(cfg, df, images, conditions=[cond])
+    assert run(cfg, df, images, conditions=[cond], force=True) == {cond.id: "written"}

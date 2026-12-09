@@ -24,6 +24,12 @@ def id_hash(image_ids: Iterable[str]) -> str:
     return hashlib.sha256("\n".join(image_ids).encode()).hexdigest()
 
 
+def rows_hash(df: pl.DataFrame) -> str:
+    # Binds derived arrays to both row order and source bytes, not just the ids.
+    lines = (f"{i}\t{m}" for i, m in zip(df["image_id"], df["md5"], strict=True))
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
 def file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
