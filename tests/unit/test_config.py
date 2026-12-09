@@ -249,13 +249,13 @@ DATA_LINES = [
 
 
 @pytest.mark.parametrize(
-    "key_lines",
-    [["  ? [a, b]", "  : 1"], ["  ? {a: 1}", "  : 1"]],
+    ("key_lines", "kind"),
+    [(["  ? [a, b]", "  : 1"], "sequence"), (["  ? {a: 1}", "  : 1"], "mapping")],
     ids=["list-key", "map-key"],
 )
-def test_unhashable_key_is_a_config_error(tmp_path, key_lines):
+def test_unhashable_key_is_a_config_error(tmp_path, key_lines, kind):
     path = _with_data_block(tmp_path, [*DATA_LINES, *key_lines])
-    with pytest.raises(ConfigError, match=r"unhashable key.*line"):
+    with pytest.raises(ConfigError, match=rf"unhashable key \(a YAML {kind}\) at line \d+"):
         load_config(path)
 
 

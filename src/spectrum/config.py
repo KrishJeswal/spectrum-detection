@@ -28,7 +28,8 @@ class _StrictLoader(yaml.SafeLoader):
             try:
                 hash(key)
             except TypeError:
-                raise ConfigError(f"unhashable key {key!r} (line {line})") from None
+                # A shallow-constructed list/dict key is still empty here, so name the node type.
+                raise ConfigError(f"unhashable key (a YAML {key_node.id}) at line {line}") from None
             if key in seen:
                 raise ConfigError(f"duplicate key {key!r} (line {line})")
             seen.add(key)
