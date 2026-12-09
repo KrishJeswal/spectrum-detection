@@ -323,6 +323,29 @@ def report_dct(
         typer.echo(str(path))
 
 
+@demo_app.command("run")
+def demo_run(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option("--port", help="Local port.")] = 7860,
+    share: Annotated[bool, typer.Option("--share", help="Create a public Gradio link.")] = False,
+) -> None:
+    """Launch the Gradio demo (DCT preview) locally."""
+    cfg: Config = ctx.obj
+    try:
+        import gradio  # noqa: F401
+    except ImportError:
+        typer.echo("the demo needs Gradio: run `uv sync --group demo` first", err=True)
+        raise typer.Exit(code=2) from None
+    from spectrum import demo
+
+    try:
+        app_ = demo.build_app(cfg.paths.results / "figures")
+    except FileNotFoundError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=2) from None
+    app_.launch(server_port=port, share=share)
+
+
 @app.callback()
 def main(
     ctx: typer.Context,

@@ -37,3 +37,13 @@ def to_vit_input(arr: np.ndarray) -> np.ndarray:
         raise ValueError(f"refusing to downsample {arr.shape[0]}px to {VIT_SIZE}px")
     up = Image.fromarray(arr, "RGB").resize((VIT_SIZE, VIT_SIZE), Image.Resampling.BICUBIC)
     return np.array(up)
+
+
+def to_square_source(img: Image.Image, size: int) -> Image.Image:
+    rgb = img.convert("RGB")
+    side = min(rgb.size)
+    left, top = (rgb.width - side) // 2, (rgb.height - side) // 2
+    square = rgb.crop((left, top, left + side, top + side))
+    if side <= size:
+        return square
+    return square.resize((size, size), Image.Resampling.BOX)

@@ -55,7 +55,7 @@ def sidecar_params(features_dir: Path, cond: Condition) -> DCTParams:
     return DCTParams(**{f.name: stored[f.name] for f in fields(DCTParams)})
 
 
-def _style(ax) -> None:
+def style_axes(ax) -> None:
     ax.tick_params(colors=MUTED, labelsize=8)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
@@ -127,7 +127,7 @@ def dct_figures(
             top.set_title(c.id, fontsize=9, color=TEXT)
             bottom.set_xlabel("radial bin (low → high frequency)", fontsize=8, color=MUTED)
             for ax in (top, bottom):
-                _style(ax)
+                style_axes(ax)
             keys = ("real_mean", "real_sd", "fake_mean", "fake_sd", "diff")
             for k in bins:
                 radial_rows.append([c.id, int(k), *(round(float(p[x][k]), 6) for x in keys)])

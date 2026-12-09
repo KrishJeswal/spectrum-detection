@@ -1,0 +1,110 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from spectrum.config import Condition
+from spectrum.demo import ac_figure, analyse, load_references, radial_figure
+from spectrum.features.dct import dct_features
+from spectrum.imageops import degrade, to_square_source
+
+FIGURES = Path(__file__).parents[2] / "results" / "figures"
+
+
+def face(seed: int = 0, size: int = 300) -> Image.Image:
+    return Image.fromarray(
+        np.random.default_rng(seed).integers(0, 256, (size, size + 40, 3), dtype=np.uint8)
+    )
+
+
+@pytest.fixture(scope="module")
+def refs():
+    return load_references(FIGURES)
+
+
+def test_references_cover_every_committed_condition(refs):
+    assert set(refs) == {f"r{r}_q{q}" for r in (32, 64, 128) for q in ("none", "90", "75", "50")}
+    ref = refs["r64_q75"]
+    assert ref["real_mean"].shape == (64,)
+    assert ref["fake_sd"].shape == (64,)
+    assert ref["ac_real"].shape == (8, 8)
+    assert np.isnan(ref["ac_real"][0, 0])
+
+
+def test_analyse_uses_the_shared_pipeline(refs):
+    cond = Condition(64, 75)
+    out = analyse(face(1), cond, refs)
+    expected_px = degrade(to_square_source(face(1), 256), cond)
+    np.testing.assert_array_equal(out["degraded"], expected_px)
+    feats = dct_features(expected_px)
+    np.testing.assert_allclose(out["radial"], feats[378:])
+    np.testing.assert_allclose(out["ac"][0, 1], feats[0])
+    assert np.isnan(out["ac"][0, 0])
+    assert out["matched_source"] is True
+
+
+def test_small_upload_is_degraded_without_upsampling(refs):
+    out = analyse(face(2, size=100), Condition(64, None), refs)
+    assert out["degraded"].shape == (64, 64, 3)
+    assert out["matched_source"] is False
+
+
+def test_too_small_upload_is_refused(refs):
+    with pytest.raises(ValueError, match="at least 128"):
+        analyse(face(3, size=90), Condition(128, None), refs)
+
+
+def test_figures_build(refs):
+    out = analyse(face(4), Condition(32, 50), refs)
+    for fig in (radial_figure(out), ac_figure(out)):
+        assert len(fig.axes) >= 2
+
+
+def test_missing_references_explained(tmp_path):
+    with pytest.raises(FileNotFoundError, match="report dct"):
+        load_references(tmp_path)
+
+
+def test_app_builds_when_gradio_is_installed(refs):
+    pytest.importorskip("gradio")
+    from spectrum.demo import build_app
+
+    assert build_app(FIGURES) is not None
+
+
+def test_cli_demo_run_launches_with_options(monkeypatch):
+    from typer.testing import CliRunner
+
+    import spectrum.demo as demo_mod
+    from spectrum.cli import app
+
+    seen: dict[str, object] = {}
+
+    class FakeApp:
+        def launch(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr(
+        demo_mod, "build_app", lambda figures: seen.update(figures=figures) or FakeApp()
+    )
+    default = Path(__file__).parents[2] / "configs" / "default.yaml"
+    result = CliRunner().invoke(app, ["-c", str(default), "demo", "run", "--port", "7861"])
+    assert result.exit_code == 0, result.output
+    assert seen["server_port"] == 7861
+    assert seen["share"] is False
+    assert str(seen["figures"]).endswith("results/figures")
+
+
+def test_cli_demo_without_gradio_explains(monkeypatch):
+    import sys
+
+    from typer.testing import CliRunner
+
+    from spectrum.cli import app
+
+    monkeypatch.setitem(sys.modules, "gradio", None)
+    default = Path(__file__).parents[2] / "configs" / "default.yaml"
+    result = CliRunner().invoke(app, ["-c", str(default), "demo", "run"])
+    assert result.exit_code == 2
+    assert "--group demo" in result.output

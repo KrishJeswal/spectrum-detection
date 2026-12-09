@@ -181,3 +181,33 @@ def test_degrade_output_matches_golden_digest(golden_source, cond):
 def test_to_vit_input_matches_golden_digest(golden_source):
     arr = to_vit_input(degrade(golden_source, Condition(32, 75)))
     assert hashlib.sha256(arr.tobytes()).hexdigest() == GOLDEN_VIT_R32_Q75
+
+
+def test_to_square_source_center_crops_and_box_downsamples():
+    from spectrum.imageops import to_square_source
+
+    arr = np.zeros((300, 400, 3), dtype=np.uint8)
+    arr[:, 50:350] = 200
+    out = to_square_source(Image.fromarray(arr), 256)
+    assert out.size == (256, 256)
+    assert out.mode == "RGB"
+    assert np.asarray(out).min() == 200
+
+
+def test_to_square_source_never_upsamples():
+    from spectrum.imageops import to_square_source
+
+    small = Image.new("RGB", (120, 90), (10, 20, 30))
+    out = to_square_source(small, 256)
+    assert out.size == (90, 90)
+
+
+def test_to_square_source_matches_box_resize_of_the_crop():
+    from spectrum.imageops import to_square_source
+
+    arr = np.random.default_rng(3).integers(0, 256, (512, 600, 3), dtype=np.uint8)
+    crop = Image.fromarray(arr[:, 44:556])
+    ref = crop.resize((256, 256), Image.Resampling.BOX)
+    np.testing.assert_array_equal(
+        np.asarray(to_square_source(Image.fromarray(arr), 256)), np.asarray(ref)
+    )
