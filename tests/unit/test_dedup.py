@@ -5,7 +5,16 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from spectrum.data.dedup import dedup_exact, hamming, md5_of, phash_groups, phash_of
+from spectrum.data.dedup import dedup_exact, md5_of, phash_groups, phash_image
+
+
+def phash_of(path: Path) -> str:
+    with Image.open(path) as im:
+        return phash_image(im)
+
+
+def hamming(a: str, b: str) -> int:
+    return (int(a, 16) ^ int(b, 16)).bit_count()
 
 
 def scene(seed: int) -> np.ndarray:

@@ -205,10 +205,13 @@ def test_cli_corrupt_existing_manifest_exits_2(tmp_path, raw_tree, make_config):
 
 
 def test_near_duplicate_cluster_is_one_group_in_one_split(build, raw_tree, near_cluster):
-    from spectrum.data.dedup import hamming, phash_of
+    from spectrum.data.dedup import phash_image
 
-    hashes = [phash_of(raw_tree / rel) for rel in near_cluster]
-    assert max(hamming(hashes[0], h) for h in hashes) <= 4
+    hashes = []
+    for rel in near_cluster:
+        with Image.open(raw_tree / rel) as im:
+            hashes.append(int(phash_image(im), 16))
+    assert max((hashes[0] ^ h).bit_count() for h in hashes) <= 4
     # seed 10 selects 7 of the 10 members, both labels (checked below as a precondition).
     df, _ = build(raw_tree, seed=10, n_train=20, n_val=10, n_test=20)
     members = df.filter(pl.col("orig_path").is_in(near_cluster))

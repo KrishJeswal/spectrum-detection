@@ -25,15 +25,6 @@ def phash_image(im: Image.Image) -> str:
     return str(imagehash.phash(im))
 
 
-def phash_of(path: Path) -> str:
-    with Image.open(path) as im:
-        return phash_image(im)
-
-
-def hamming(a: str, b: str) -> int:
-    return (int(a, 16) ^ int(b, 16)).bit_count()
-
-
 def dedup_exact(md5s: Sequence[str], labels: Sequence[int]) -> list[int]:
     if len(md5s) != len(labels):
         raise ValueError(f"length mismatch: {len(md5s)} md5s, {len(labels)} labels")
