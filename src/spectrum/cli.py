@@ -258,6 +258,44 @@ def features_vit(
         typer.echo(f"{cid}: {status}")
 
 
+@features_app.command("dct")
+def features_dct(
+    ctx: typer.Context,
+    cond: Annotated[
+        list[str] | None,
+        typer.Option("--cond", help="Condition id (repeatable). Default: all."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-extract features that fail validation.")
+    ] = False,
+) -> None:
+    """Extract 442-d multi-scale DCT features per condition on the CPU (resumable)."""
+    from spectrum.data.manifest import read_manifest
+    from spectrum.features.extract import extract_dct
+    from spectrum.features.store import FeatureError
+
+    cfg: Config = ctx.obj
+    by_id = {c.id: c for c in cfg.conditions}
+    unknown = [c for c in cond or [] if c not in by_id]
+    if unknown:
+        typer.echo(f"unknown condition(s): {unknown}; choose from {list(by_id)}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        result = extract_dct(
+            cfg.paths.features,
+            cfg.paths.processed / "images",
+            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            [by_id[c] for c in cond] if cond else list(cfg.conditions),
+            force=force,
+            show_progress=True,
+        )
+    except (FeatureError, ValueError, OSError) as e:
+        typer.echo(f"features dct failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for cid, status in result.items():
+        typer.echo(f"{cid}: {status}")
+
+
 @app.callback()
 def main(
     ctx: typer.Context,

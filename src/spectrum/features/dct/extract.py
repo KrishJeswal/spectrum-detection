@@ -21,7 +21,8 @@ class DCTParams:
         return {**asdict(self), "dct": "scipy.fft.dctn type=2 norm=ortho", "luminance": "BT.601"}
 
 
-DCT_DIM = DCTParams().dim
+DEFAULT_PARAMS = DCTParams()
+DCT_DIM = DEFAULT_PARAMS.dim
 
 
 def _check(images: np.ndarray, ndim: int) -> None:
@@ -34,7 +35,7 @@ def _check(images: np.ndarray, ndim: int) -> None:
         raise ValueError(f"expected square RGB uint8 image(s), got {images.dtype} {images.shape}")
 
 
-def dct_features_batch(images: np.ndarray, params: DCTParams = DCTParams()) -> np.ndarray:
+def dct_features_batch(images: np.ndarray, params: DCTParams = DEFAULT_PARAMS) -> np.ndarray:
     _check(images, 4)
     y = luminance(images)
     blocks = [
@@ -47,7 +48,7 @@ def dct_features_batch(images: np.ndarray, params: DCTParams = DCTParams()) -> n
     return out.astype(np.float32)
 
 
-def dct_features(image: np.ndarray, params: DCTParams = DCTParams()) -> np.ndarray:
+def dct_features(image: np.ndarray, params: DCTParams = DEFAULT_PARAMS) -> np.ndarray:
     _check(image, 3)
     y = luminance(image)
     blocks = [
@@ -58,7 +59,7 @@ def dct_features(image: np.ndarray, params: DCTParams = DCTParams()) -> np.ndarr
     return np.concatenate([*blocks, radial])
 
 
-def feature_names(params: DCTParams = DCTParams()) -> list[str]:
+def feature_names(params: DCTParams = DEFAULT_PARAMS) -> list[str]:
     ac = [(u, v) for u in range(params.block) for v in range(params.block)][1:]
     names = [
         f"s{s}_{stat}_u{u}v{v}"
