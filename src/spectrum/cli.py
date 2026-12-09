@@ -116,6 +116,54 @@ def data_build(
     typer.echo(f"manifest {status}: {path} ({df.height} rows, sha256 {meta['file_sha256'][:12]})")
 
 
+@data_app.command("degrade")
+def data_degrade(
+    ctx: typer.Context,
+    cond: Annotated[
+        list[str] | None,
+        typer.Option("--cond", help="Condition id, e.g. r64_q75 (repeatable). Default: all."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Rebuild arrays made from a different manifest.")
+    ] = False,
+    workers: Annotated[
+        int, typer.Option("--workers", min=1, help="Processes. Default: CPU count.")
+    ] = os.cpu_count() or 1,
+) -> None:
+    """Degrade every manifest image to each condition into images/{cond}.npy."""
+    from spectrum.data.degrade import DegradeError, degrade_all
+    from spectrum.data.manifest import read_manifest
+
+    cfg: Config = ctx.obj
+    by_id = {c.id: c for c in cfg.conditions}
+    unknown = [c for c in cond or [] if c not in by_id]
+    if unknown:
+        typer.echo(
+            f"unknown condition(s): {', '.join(unknown)}; choose from {', '.join(by_id)}",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    path = cfg.paths.processed / "manifest.parquet"
+    if not path.exists():
+        typer.echo(f"{path} not found; run `spectrum data build` first", err=True)
+        raise typer.Exit(code=2)
+    chosen = [by_id[c] for c in cond] if cond else list(cfg.conditions)
+    try:
+        result = degrade_all(
+            cfg.paths.raw,
+            read_manifest(path),
+            chosen,
+            cfg.paths.processed / "images",
+            workers=workers,
+            force=force,
+        )
+    except (DegradeError, ValueError, OSError) as e:
+        typer.echo(f"data degrade failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for cid, status in result.items():
+        typer.echo(f"{cid}: {status}")
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
