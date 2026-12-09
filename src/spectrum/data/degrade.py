@@ -167,3 +167,8 @@ def load_condition(images_dir: Path, cond: Condition, manifest: pl.DataFrame) ->
     if arr.dtype != np.uint8 or list(arr.shape) != _shape(manifest.height, cond):
         raise DegradeError(f"{cond.id}: array is {arr.dtype} {arr.shape}, sidecar disagrees")
     return arr
+
+
+def image_array_sha256(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> str:
+    load_condition(images_dir, cond, manifest)
+    return json.loads(sidecar_path(images_dir, cond).read_text(encoding="utf-8"))["array_sha256"]

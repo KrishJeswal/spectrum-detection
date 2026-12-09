@@ -114,3 +114,18 @@ def make_config(tmp_path: Path):
 @pytest.fixture
 def near_cluster() -> list[str]:
     return list(NEAR_CLUSTER)
+
+
+@pytest.fixture
+def pipeline_outputs(raw_tree, make_config):
+    from spectrum.config import load_config
+    from spectrum.data.degrade import degrade_all
+    from spectrum.data.ingest import build_manifest
+    from spectrum.data.manifest import write_manifest
+
+    cfg = load_config(make_config(raw_tree))
+    df, _ = build_manifest(cfg.paths.raw, cfg.data, workers=1)
+    write_manifest(df, cfg.paths.processed / "manifest.parquet")
+    images = cfg.paths.processed / "images"
+    degrade_all(cfg.paths.raw, df, cfg.conditions, images, workers=1)
+    return cfg, df, images

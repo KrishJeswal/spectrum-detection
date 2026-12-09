@@ -166,6 +166,46 @@ def data_degrade(
         typer.echo(f"{cid}: {status}")
 
 
+@features_app.command("validate")
+def features_validate(
+    ctx: typer.Context,
+    branch: Annotated[str, typer.Argument(help="Feature branch: clip, imagenet or dct.")],
+    cond: Annotated[
+        list[str] | None,
+        typer.Option("--cond", help="Condition id (repeatable). Default: all."),
+    ] = None,
+) -> None:
+    """Check feature files against the manifest and the degraded images (exit 1 if invalid)."""
+    from spectrum.data.manifest import read_manifest
+    from spectrum.features.store import BRANCH_DIMS, validate_features
+
+    cfg: Config = ctx.obj
+    by_id = {c.id: c for c in cfg.conditions}
+    unknown = [c for c in cond or [] if c not in by_id]
+    if branch not in BRANCH_DIMS or unknown:
+        typer.echo(
+            f"unknown branch or condition: {branch!r} {unknown}; branches {list(BRANCH_DIMS)}, "
+            f"conditions {list(by_id)}",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    path = cfg.paths.processed / "manifest.parquet"
+    try:
+        manifest = read_manifest(path)
+    except (ValueError, OSError) as e:
+        typer.echo(f"cannot read {path}: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    failed = False
+    for c in [by_id[c] for c in cond] if cond else cfg.conditions:
+        problems = validate_features(
+            cfg.paths.features, branch, c, manifest, cfg.paths.processed / "images"
+        )
+        failed |= bool(problems)
+        typer.echo(f"{c.id}: {'; '.join(problems) if problems else 'ok'}")
+    if failed:
+        raise typer.Exit(code=1)
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
