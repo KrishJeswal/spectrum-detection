@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "imagehash>=4.3.2",
     "kagglehub>=1.0.3",
+    "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pillow==13.0.0",
     "polars>=2.2.0",

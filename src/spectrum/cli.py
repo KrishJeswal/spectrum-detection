@@ -296,6 +296,33 @@ def features_dct(
         typer.echo(f"{cid}: {status}")
 
 
+@report_app.command("dct")
+def report_dct(
+    ctx: typer.Context,
+    split: Annotated[str, typer.Option("--split", help="Manifest split to summarise.")] = "train",
+) -> None:
+    """Real-vs-fake DCT spectrum and coefficient heatmap figures per resolution."""
+    from spectrum.data.manifest import read_manifest
+    from spectrum.features.store import FeatureError
+    from spectrum.viz.dct import dct_figures
+
+    cfg: Config = ctx.obj
+    try:
+        paths = dct_figures(
+            cfg.paths.features,
+            cfg.paths.processed / "images",
+            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            cfg.conditions,
+            cfg.paths.results / "figures",
+            split=split,
+        )
+    except (FeatureError, ValueError, OSError) as e:
+        typer.echo(f"report dct failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for path in paths:
+        typer.echo(str(path))
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
