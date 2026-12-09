@@ -1,6 +1,6 @@
 # Low-Resolution Deepfake Face Detection with Multi-Scale DCT and Frozen ViT Features
 
-**Working draft, 2026-12-09.** Everything in sections 1–5 is implemented and measured. Detection results (section 6) need the phase 04 evaluation, which hasn't run yet, so they are marked *pending*. No claim about detection performance is made in this draft.
+**Working draft, 2026-12-09.** Everything in sections 1–5 is implemented and measured. Detection results (section 6) need the phase 04 evaluation, which hasn't run yet, so they are marked *pending*. Section 6.1 reports a preliminary DCT-only scorer built for the demo; it is not the evaluation protocol, and no claim about detection performance is made in this draft.
 
 ## 1. Question
 
@@ -117,6 +117,23 @@ None of these observations is a detection claim.
   - ImageNet ViT;
   - a label-shuffle control, whose AUC CI must cover 0.5.
 - **Claims rule:** "A beats B" only if the paired-bootstrap ΔAUC CI excludes 0.
+
+### 6.1 Preliminary DCT-only scorer (demo, not the protocol)
+The demo needed a score before phase 04, so a reduced version of the protocol was run for the DCT features only:
+- one logistic regression per condition, with standardisation fitted on train;
+- C ∈ {0.01, 0.1, 1, 10} chosen by val AUC;
+- the decision threshold chosen by val Youden J;
+- one seed, no bootstrap CIs, no MLP.
+
+Test is the held-out primary test split; xtest is the cross-dataset set.
+
+| | none | q90 | q75 | q50 |
+|---|---|---|---|---|
+| r32 test / xtest | 0.743 / 0.571 | 0.742 / 0.576 | 0.738 / 0.574 | 0.727 / 0.569 |
+| r64 test / xtest | 0.763 / 0.558 | 0.759 / 0.554 | 0.758 / 0.554 | 0.755 / 0.551 |
+| r128 test / xtest | 0.784 / 0.529 | 0.779 / 0.539 | 0.771 / 0.535 | 0.764 / 0.526 |
+
+**Read with care.** These figures are well above the single-statistic cues (≈ 0.52), rise with resolution and fall slightly with compression. Cross-dataset they are close to chance, and part of that is the inverted cues on xtest (section 2.4). C = 0.01, the smallest value in the grid, was chosen in 10 of 12 conditions, so the full evaluation should extend the grid lower. None of this is a claim until phase 04 repeats it with 3 seeds and CIs, alongside the ViT and fusion features.
 
 **Results:** *pending.* The planned outputs:
 - `results/metrics.parquet`: 576 rows = 12 conditions × 4 feature sets × 2 heads × 3 seeds × 2 eval sets;

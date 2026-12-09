@@ -323,6 +323,39 @@ def report_dct(
         typer.echo(str(path))
 
 
+@demo_app.command("train-dct")
+def demo_train_dct(ctx: typer.Context) -> None:
+    """Fit the demo's preliminary DCT-only scorer (logistic regression per condition)."""
+    import json
+
+    from spectrum.data.manifest import read_manifest
+    from spectrum.features.store import FeatureError
+    from spectrum.fsutil import write_text_atomic
+    from spectrum.scorer import train_dct_scorers
+
+    cfg: Config = ctx.obj
+    out = cfg.paths.results / "demo" / "dct_scorer.json"
+    try:
+        model = train_dct_scorers(
+            cfg.paths.features,
+            cfg.paths.processed / "images",
+            read_manifest(cfg.paths.processed / "manifest.parquet"),
+            cfg.conditions,
+            seed=cfg.data.seed,
+        )
+        out.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(out, json.dumps(model) + "\n")
+    except (FeatureError, ValueError, OSError) as e:
+        typer.echo(f"demo train-dct failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for cid, e in model["conditions"].items():
+        xt = f", xtest AUC {e['xtest_auc']:.3f}" if "xtest_auc" in e else ""
+        typer.echo(
+            f"{cid}: C={e['C']:g}, val AUC {e['val_auc']:.3f}, test AUC {e['test_auc']:.3f}{xt}"
+        )
+    typer.echo(f"written {out}")
+
+
 @demo_app.command("run")
 def demo_run(
     ctx: typer.Context,
@@ -343,7 +376,7 @@ def demo_run(
     except FileNotFoundError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(code=2) from None
-    app_.launch(server_port=port, share=share)
+    demo.launch(app_, server_port=port, share=share)
 
 
 @app.callback()

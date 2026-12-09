@@ -5,11 +5,13 @@ import pytest
 from PIL import Image
 
 from spectrum.config import Condition
-from spectrum.demo import ac_figure, analyse, load_references, radial_figure
+from spectrum.demo import ac_figure, analyse, load_references, radial_figure, score_card
 from spectrum.features.dct import dct_features
 from spectrum.imageops import degrade, to_square_source
+from spectrum.scorer import load_scorer, predict_proba
 
 FIGURES = Path(__file__).parents[2] / "results" / "figures"
+SCORER = Path(__file__).parents[2] / "results" / "demo" / "dct_scorer.json"
 
 
 def face(seed: int = 0, size: int = 300) -> Image.Image:
@@ -57,8 +59,8 @@ def test_too_small_upload_is_refused(refs):
 
 def test_figures_build(refs):
     out = analyse(face(4), Condition(32, 50), refs)
-    for fig in (radial_figure(out), ac_figure(out)):
-        assert len(fig.axes) >= 2
+    assert len(radial_figure(out).axes) == 1
+    assert len(ac_figure(out).axes) >= 3
 
 
 def test_missing_references_explained(tmp_path):
@@ -93,6 +95,7 @@ def test_cli_demo_run_launches_with_options(monkeypatch):
     monkeypatch.setattr(
         demo_mod, "build_app", lambda figures: seen.update(figures=figures) or FakeApp()
     )
+    monkeypatch.setattr(demo_mod, "launch", lambda app_, **kw: app_.launch(**kw))
     default = Path(__file__).parents[2] / "configs" / "default.yaml"
     result = CliRunner().invoke(app, ["-c", str(default), "demo", "run", "--port", "7861"])
     assert result.exit_code == 0, result.output
@@ -113,3 +116,34 @@ def test_cli_demo_without_gradio_explains(monkeypatch):
     result = CliRunner().invoke(app, ["-c", str(default), "demo", "run"])
     assert result.exit_code == 2
     assert "--group demo" in result.output
+
+
+@pytest.fixture(scope="module")
+def scorer():
+    model = load_scorer(SCORER)
+    assert model is not None, "results/demo/dct_scorer.json is committed"
+    return model
+
+
+def test_analyse_scores_with_the_condition_model(refs, scorer):
+    cond = Condition(64, 75)
+    out = analyse(face(5), cond, refs, scorer)
+    entry = scorer["conditions"]["r64_q75"]
+    assert out["score"] == pytest.approx(predict_proba(entry, out["features"]))
+    assert 0.0 <= out["score"] <= 1.0
+    assert out["verdict"] == ("fake" if out["score"] >= entry["threshold"] else "real")
+    assert out["test_auc"] == entry["test_auc"]
+
+
+def test_analyse_without_scorer_has_no_score(refs):
+    out = analyse(face(5), Condition(64, 75), refs, None)
+    assert out["score"] is None
+
+
+def test_score_card_shows_probability_and_context(refs, scorer):
+    out = analyse(face(6), Condition(128, None), refs, scorer)
+    html = score_card(out)
+    assert f"{round(out['score'] * 100)}%" in html
+    assert "test AUC" in html
+    assert "preliminary" in html.lower()
+    assert "No score" in score_card(analyse(face(6), Condition(128, None), refs, None))

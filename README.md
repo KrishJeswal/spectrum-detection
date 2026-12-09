@@ -83,7 +83,9 @@ Every stage is resumable: complete, valid outputs are skipped. Writes are atomic
 
 ## Demo (preview)
 
-`uv run spectrum demo run` (or `python demo/app.py`): upload a face crop and choose a resolution and JPEG quality. You see the degraded face as the pipeline produces it, its radial DCT spectrum and its 8×8 AC map against the real/fake training averages. **No fake score is shown yet**: the classifiers are trained and validated in phase 04. The demo needs only the committed `results/figures/*.csv`, not the datasets.
+`uv run --group demo spectrum demo run` (or `python demo/app.py`): upload a face crop and choose a resolution and JPEG quality. You get a **fake probability**, the degraded face as the pipeline produces it, its radial DCT spectrum and its 8×8 AC map against the real/fake training averages.
+
+The score comes from a **preliminary DCT-only logistic regression** per condition. Standardisation is fitted on train; C and the decision threshold are chosen on val. Its test AUC is 0.73–0.78 depending on the condition, but only about 0.53–0.58 on the cross-dataset test, and it is a single seed without confidence intervals. The full evaluation (phase 04) replaces it. Retrain it with `uv run spectrum demo train-dct` (about 40 s). The demo needs only the committed `results/figures/*.csv` and `results/demo/dct_scorer.json`, not the datasets.
 
 ## Repository layout
 
@@ -126,4 +128,4 @@ CI (GitHub Actions) runs lint, type check and the fast suite on ubuntu and windo
 | 05 | DCT branch integration | done |
 | 04 | Evaluation: 4 feature sets × {LR, MLP} × 12 conditions, 3 seeds, bootstrap CIs, paired ΔAUC | next |
 | 06 | Report | draft ([`REPORT.md`](REPORT.md)) |
-| 07 | Demo + Hugging Face Spaces deploy | DCT preview |
+| 07 | Demo + Hugging Face Spaces deploy | DCT preview with a preliminary DCT score |
