@@ -79,6 +79,7 @@ def data_build(
     from spectrum.data.balance import format_report
     from spectrum.data.ingest import build_manifest
     from spectrum.data.manifest import file_sha256, id_hash, read_manifest, write_manifest
+    from spectrum.fsutil import write_text_atomic
 
     cfg: Config = ctx.obj
     out = cfg.paths.processed
@@ -99,7 +100,7 @@ def data_build(
             status = "written"
 
         report = format_report(rows)
-        (out / "balance_report.txt").write_text(report, encoding="utf-8")
+        write_text_atomic(out / "balance_report.txt", report)
         meta = {
             "rows": df.height,
             "counts": {
@@ -109,7 +110,7 @@ def data_build(
             "file_sha256": file_sha256(path),
             "data_config": asdict(cfg.data),
         }
-        (out / "manifest.meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        write_text_atomic(out / "manifest.meta.json", json.dumps(meta, indent=2) + "\n")
     except (ValueError, OSError) as e:
         typer.echo(f"data build failed: {e}", err=True)
         raise typer.Exit(code=2) from None

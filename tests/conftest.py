@@ -2,6 +2,7 @@ import hashlib
 import io
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -35,7 +36,32 @@ def make_raw_tree(raw: Path, size: int = FIXTURE_SIZE, n: int = N_PER_FOLDER) ->
                 (d / name).write_bytes(_image_bytes(f"{rel}/{i}", size))
     real = raw / "manjilkarki/Dataset/Train/Real"
     (real / "real_dup.jpg").write_bytes((real / "real_0.jpg").read_bytes())
+    _near_duplicate_cluster(raw, size)
     return raw
+
+
+NEAR_CLUSTER = [
+    f"manjilkarki/Dataset/Train/{cls.title()}/{cls}_near{k}.jpg"
+    for k, cls in enumerate(["real"] * 5 + ["fake"] * 5)
+]
+
+
+def _near_duplicate_cluster(raw: Path, size: int) -> None:
+    # One scene saved ten times with a different single-pixel edit: distinct md5s,
+    # pHash within 2 bits, mixed labels. It must form one group and land in one split.
+    # The scene is built from all 64 low-frequency DCT cosines with distinct amplitudes, so
+    # no pHash coefficient sits near the median (flat or blocky scenes flip bits on edits).
+    amp = np.frombuffer(hashlib.sha256(b"near").digest() * 2, dtype=np.uint8)[:64]
+    amp = (amp.astype(np.float64) - 127.5).reshape(8, 8)
+    n = np.arange(size)
+    basis = np.cos(np.pi * (2 * n[:, None] + 1) * np.arange(8)[None, :] / (2 * size))
+    g = basis @ amp @ basis.T
+    g = (g - g.min()) / (g.max() - g.min()) * 200 + 28
+    base = np.repeat(g[..., None], 3, axis=-1).round().astype(np.int16)
+    for k, rel in enumerate(NEAR_CLUSTER):
+        arr = base.copy()
+        arr[k, k] = np.clip(arr[k, k] + 60, 0, 255)
+        Image.fromarray(arr.astype(np.uint8)).save(raw / rel, format="JPEG", quality=90)
 
 
 def write_config(tmp: Path, raw: Path, **data_overrides: object) -> Path:
@@ -83,3 +109,8 @@ def make_config(tmp_path: Path):
         return write_config(tmp_path, raw, **data_overrides)
 
     return make
+
+
+@pytest.fixture
+def near_cluster() -> list[str]:
+    return list(NEAR_CLUSTER)

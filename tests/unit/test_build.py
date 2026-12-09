@@ -202,3 +202,33 @@ def test_cli_corrupt_existing_manifest_exits_2(tmp_path, raw_tree, make_config):
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert "cannot read manifest" in result.output
+
+
+def test_near_duplicate_cluster_is_one_group_in_one_split(build, raw_tree, near_cluster):
+    from spectrum.data.dedup import hamming, phash_of
+
+    hashes = [phash_of(raw_tree / rel) for rel in near_cluster]
+    assert max(hamming(hashes[0], h) for h in hashes) <= 4
+    # seed 10 selects 7 of the 10 members, both labels (checked below as a precondition).
+    df, _ = build(raw_tree, seed=10, n_train=20, n_val=10, n_test=20)
+    members = df.filter(pl.col("orig_path").is_in(near_cluster))
+    assert members.height >= 4
+    assert set(members["label"]) == {0, 1}
+    assert members["group_id"].n_unique() == 1
+    assert members["split"].n_unique() == 1
+
+
+def test_exact_duplicate_is_dropped_by_dedup(build, raw_tree):
+    df, _ = build(raw_tree, n_train=20, n_val=10, n_test=20)
+    assert "manjilkarki/Dataset/Train/Real/real_dup.jpg" not in set(df["orig_path"])
+    assert df["md5"].n_unique() == df.height
+
+
+def test_md5_shared_between_primary_and_xtest_is_rejected(build, raw_tree):
+    df, _ = build(raw_tree)
+    picked = df.filter((pl.col("source") == "primary") & (pl.col("label") == 0))["orig_path"]
+    xreal = raw_tree / "xhlulu140k/real_vs_fake/real-vs-fake/test/real"
+    for i, f in enumerate(sorted(xreal.iterdir())):
+        f.write_bytes((raw_tree / picked[i % len(picked)]).read_bytes())
+    with pytest.raises(ValueError, match="md5"):
+        build(raw_tree)

@@ -141,6 +141,10 @@ def build_manifest(
     validate(df)
     if df["image_id"].n_unique() != df.height:
         raise ValueError("image_id collision in manifest")
+    # Primary and xtest are deduplicated separately; a file present in both would leak.
+    if df["md5"].n_unique() != df.height:
+        dup = df.filter(pl.col("md5").is_duplicated())["orig_path"].to_list()
+        raise ValueError(f"md5 shared between manifest rows: {dup[:4]}")
     report = balance_report(
         df["split"].to_list(), df["label"].to_list(), df["lap_mean"].to_list(), SPLIT_ORDER[:3]
     )

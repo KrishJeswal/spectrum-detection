@@ -30,11 +30,12 @@ def assign_pools(
     bounds, acc = [], 0
     for name, n in sizes.items():
         acc += n
-        bounds.append((acc / total, name))
+        bounds.append((acc, name))
     pool: dict[int, str] = {}
     for g, key in group_key.items():
-        u = int.from_bytes(_digest(seed, "group", key)[:8]) / 2**64
-        pool[g] = next(name for b, name in bounds if u < b)
+        # Exact integer form of u = x / 2**64 < acc / total (no float rounding to 1.0).
+        x = int.from_bytes(_digest(seed, "group", key)[:8])
+        pool[g] = next(name for b, name in bounds if x * total < b * 2**64)
     return [pool[g] for g in group_ids]
 
 
