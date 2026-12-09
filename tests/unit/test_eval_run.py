@@ -187,3 +187,16 @@ def test_git_state_without_git(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run_mod.subprocess, "run", boom)
     assert run_mod.git_state(tmp_path) == {"sha": "unknown", "dirty": None}
+
+
+def test_corrupt_cache_file_is_refitted(eval_pipeline, tmp_path):
+    cfg, df, _ = eval_pipeline
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    path = cache_path(eval_dir(cfg), cfg.conditions[0], "dct", "lr", 0)
+    path.write_bytes(b"not an npz")
+    lines: list[str] = []
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    (s0,) = [line for line in lines if line.startswith(f"{cfg.conditions[0].id} dct lr s0")]
+    assert not s0.endswith("(cached)")
+    with np.load(path) as z:
+        assert z["test"].shape == (len(Split.of(df).rows["test"]),)
