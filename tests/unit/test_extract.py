@@ -8,7 +8,9 @@ from typer.testing import CliRunner
 
 from spectrum.cli import app
 from spectrum.data.degrade import load_condition
+from spectrum.data.degrade import sidecar_path as image_sidecar
 from spectrum.features import extract as extract_mod
+from spectrum.features import vit as vit_mod
 from spectrum.features.extract import extract_vit, log_path
 from spectrum.features.store import FeatureError, feature_path, feature_sidecar, validate_features
 from spectrum.features.vit import extract, normalisation
@@ -43,7 +45,9 @@ def test_writes_every_condition_and_validates(pipeline_outputs):
     assert set(run(cfg, df, images).values()) == {"written"}
     for cond in cfg.conditions:
         assert validate_features(cfg.paths.features, "clip", cond, df, images) == []
-        meta = json.loads(feature_sidecar(cfg.paths.features, "clip", cond).read_text())
+        meta = json.loads(
+            feature_sidecar(cfg.paths.features, "clip", cond).read_text(encoding="utf-8")
+        )
         assert meta["extractor"]["model"] == "standin"
         assert meta["extractor"]["batch_size"] == 8
 
@@ -74,6 +78,53 @@ def test_subset_then_rest(pipeline_outputs):
     result = run(cfg, df, images, loader=standin_loader(calls))
     assert [result[c.id] for c in cfg.conditions] == ["present", "present", "written", "written"]
     assert calls == ["clip"]
+
+
+def test_interrupted_run_keeps_finished_conditions_and_resumes(pipeline_outputs, monkeypatch):
+    cfg, df, images = pipeline_outputs
+    real = vit_mod.extract
+    calls = 0
+
+    def dies_on_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("killed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(vit_mod, "extract", dies_on_second)
+    with pytest.raises(RuntimeError, match="killed"):
+        run(cfg, df, images)
+    first, second = cfg.conditions[:2]
+    assert validate_features(cfg.paths.features, "clip", first, df, images) == []
+    assert validate_features(cfg.paths.features, "clip", second, df, images) == ["not extracted"]
+    assert sorted(p.name for p in (cfg.paths.features / "clip").iterdir()) == [
+        "extract_log.jsonl", f"{first.id}.json", f"{first.id}.npy",
+    ]  # fmt: skip
+
+    monkeypatch.undo()
+    result = run(cfg, df, images)
+    assert [result[c.id] for c in cfg.conditions] == ["present", "written", "written", "written"]
+    lines = log_path(cfg.paths.features, "clip").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["condition"] for x in lines] == [c.id for c in cfg.conditions]
+
+
+def test_images_rebuilt_during_extraction_are_refused(pipeline_outputs, monkeypatch):
+    cfg, df, images = pipeline_outputs
+    cond = cfg.conditions[0]
+    real = vit_mod.extract
+
+    def rebuilt_midway(*args, **kwargs):
+        sc = image_sidecar(images, cond)
+        meta = json.loads(sc.read_text(encoding="utf-8"))
+        meta["array_sha256"] = "f" * 64
+        sc.write_text(json.dumps(meta), encoding="utf-8")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(vit_mod, "extract", rebuilt_midway)
+    with pytest.raises(FeatureError, match="changed during extraction"):
+        run(cfg, df, images, conditions=[cond])
+    assert validate_features(cfg.paths.features, "clip", cond, df, images) == ["not extracted"]
 
 
 def test_invalid_existing_features_refused_without_force(pipeline_outputs):
@@ -124,8 +175,9 @@ def test_cli_extract_then_validate(pipeline_outputs, make_config, raw_tree, monk
     first = cli(cfg_path, "vit", "--model", "imagenet", "--device", "cpu", "--batch-size", "8")
     assert first.exit_code == 0, first.output
     assert first.output.count(": written") == len(cfg.conditions)
-    again = cli(cfg_path, "vit", "--model", "imagenet", "--cond", cfg.conditions[0].id)
-    assert again.output.strip() == f"{cfg.conditions[0].id}: present"
+    cid = cfg.conditions[0].id
+    again = cli(cfg_path, "vit", "--model", "imagenet", "--cond", cid, "--cond", cid)
+    assert again.output.strip() == f"{cid}: present"
     assert cli(cfg_path, "validate", "imagenet").exit_code == 0
 
 

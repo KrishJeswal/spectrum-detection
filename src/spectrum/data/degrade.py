@@ -166,4 +166,8 @@ def load_condition(images_dir: Path, cond: Condition, manifest: pl.DataFrame) ->
 
 def image_array_sha256(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> str:
     load_condition(images_dir, cond, manifest)
-    return json.loads(sidecar_path(images_dir, cond).read_text(encoding="utf-8"))["array_sha256"]
+    meta = json.loads(sidecar_path(images_dir, cond).read_text(encoding="utf-8"))
+    sha = meta.get("array_sha256")
+    if not isinstance(sha, str):
+        raise DegradeError(f"{cond.id}: image sidecar has no array_sha256")
+    return sha

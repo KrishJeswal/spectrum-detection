@@ -149,7 +149,7 @@ def data_degrade(
     if not path.exists():
         typer.echo(f"{path} not found; run `spectrum data build` first", err=True)
         raise typer.Exit(code=2)
-    chosen = [by_id[c] for c in cond] if cond else list(cfg.conditions)
+    chosen = [by_id[c] for c in dict.fromkeys(cond)] if cond else list(cfg.conditions)
     try:
         result = degrade_all(
             cfg.paths.raw,
@@ -196,7 +196,7 @@ def features_validate(
         typer.echo(f"cannot read {path}: {e}", err=True)
         raise typer.Exit(code=2) from None
     failed = False
-    for c in [by_id[c] for c in cond] if cond else cfg.conditions:
+    for c in [by_id[c] for c in dict.fromkeys(cond)] if cond else cfg.conditions:
         problems = validate_features(
             cfg.paths.features, branch, c, manifest, cfg.paths.processed / "images"
         )
@@ -223,20 +223,22 @@ def features_vit(
     """Extract frozen ViT features for each condition (resumable; skips valid outputs)."""
     from spectrum.data.manifest import read_manifest
     from spectrum.features import extract as extract_mod
+    from spectrum.features.registry import VIT_MODELS
     from spectrum.features.store import FeatureError
-    from spectrum.features.vit import MODELS, pick_device
 
     cfg: Config = ctx.obj
     by_id = {c.id: c for c in cfg.conditions}
     unknown = [c for c in cond or [] if c not in by_id]
-    if model not in MODELS or unknown:
+    if model not in VIT_MODELS or unknown:
         typer.echo(
-            f"unknown model or condition: {model!r} {unknown}; models {list(MODELS)}, "
+            f"unknown model or condition: {model!r} {unknown}; models {list(VIT_MODELS)}, "
             f"conditions {list(by_id)}",
             err=True,
         )
         raise typer.Exit(code=2)
     try:
+        from spectrum.features.vit import pick_device
+
         dev = pick_device(device)
         manifest = read_manifest(cfg.paths.processed / "manifest.parquet")
         result = extract_mod.extract_vit(
@@ -244,11 +246,10 @@ def features_vit(
             cfg.paths.processed / "images",
             manifest,
             model,
-            [by_id[c] for c in cond] if cond else list(cfg.conditions),
+            [by_id[c] for c in dict.fromkeys(cond)] if cond else list(cfg.conditions),
             dev,
             batch_size=batch_size,
             force=force,
-            loader=extract_mod.load_model,
             show_progress=True,
         )
     except (FeatureError, ValueError, OSError) as e:
@@ -285,7 +286,7 @@ def features_dct(
             cfg.paths.features,
             cfg.paths.processed / "images",
             read_manifest(cfg.paths.processed / "manifest.parquet"),
-            [by_id[c] for c in cond] if cond else list(cfg.conditions),
+            [by_id[c] for c in dict.fromkeys(cond)] if cond else list(cfg.conditions),
             force=force,
             show_progress=True,
         )

@@ -9,8 +9,6 @@ from timm.data.config import resolve_model_data_config
 from spectrum.features.registry import VIT_MODELS
 from spectrum.imageops import VIT_SIZE, to_vit_input
 
-MODELS = VIT_MODELS
-
 Norm = tuple[tuple[float, float, float], tuple[float, float, float]]
 
 
@@ -19,6 +17,8 @@ def pick_device(device: str) -> str:
         return "mps" if torch.backends.mps.is_available() else "cpu"
     if device not in {"cpu", "mps"}:
         raise ValueError(f"unknown device {device!r}; use auto, cpu or mps")
+    if device == "mps" and not torch.backends.mps.is_available():
+        raise ValueError("device mps requested but not available; use cpu or auto")
     return device
 
 
@@ -31,15 +31,15 @@ def normalisation(model: torch.nn.Module) -> Norm:
 def load_model(
     branch: str, device: str, pretrained: bool = True
 ) -> tuple[torch.nn.Module, Any, Any, dict[str, Any]]:
-    if branch not in MODELS:
-        raise ValueError(f"unknown ViT branch {branch!r}; choose from {', '.join(MODELS)}")
-    model = timm.create_model(MODELS[branch], pretrained=pretrained).eval()
+    if branch not in VIT_MODELS:
+        raise ValueError(f"unknown ViT branch {branch!r}; choose from {', '.join(VIT_MODELS)}")
+    model = timm.create_model(VIT_MODELS[branch], pretrained=pretrained).eval()
     for p in model.parameters():
         p.requires_grad_(False)
     model.to(device)
     mean, std = normalisation(model)
     info = {
-        "model": MODELS[branch],
+        "model": VIT_MODELS[branch],
         "timm": timm.__version__,
         "torch": torch.__version__,
         "device": device,

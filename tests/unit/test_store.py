@@ -13,6 +13,7 @@ from spectrum.features.store import (
     feature_path,
     feature_sidecar,
     load_features,
+    source_hash,
     validate_features,
     write_features,
 )
@@ -28,7 +29,16 @@ def feats(n: int, dim: int, seed: int = 0) -> np.ndarray:
 def write(cfg, df, images, branch="clip", cond=None, arr=None):
     cond = cond or cfg.conditions[0]
     arr = feats(df.height, BRANCH_DIMS[branch]) if arr is None else arr
-    write_features(cfg.paths.features, branch, cond, arr, df, images, EXTRACTOR)
+    write_features(
+        cfg.paths.features,
+        branch,
+        cond,
+        arr,
+        df,
+        images,
+        EXTRACTOR,
+        source_array_sha256=source_hash(images, cond, df),
+    )
     return cond, arr
 
 
@@ -90,6 +100,7 @@ def test_write_rejects_unknown_branch(pipeline_outputs):
             df,
             images,
             EXTRACTOR,
+            source_array_sha256=source_hash(images, cfg.conditions[0], df),
         )
 
 
@@ -122,6 +133,50 @@ def test_validate_source_images_changed(pipeline_outputs):
     meta["array_sha256"] = "0" * 64
     sc.write_text(json.dumps(meta), encoding="utf-8")
     assert "source images changed" in problems(cfg, df, images, cond)
+
+
+def test_validate_image_sidecar_without_array_hash(pipeline_outputs):
+    cfg, df, images = pipeline_outputs
+    cond, _ = write(cfg, df, images)
+    sc = image_sidecar(images, cond)
+    meta = json.loads(sc.read_text(encoding="utf-8"))
+    del meta["array_sha256"]
+    sc.write_text(json.dumps(meta), encoding="utf-8")
+    assert "not current" in problems(cfg, df, images, cond)
+    with pytest.raises(FeatureError, match="array_sha256"):
+        write(cfg, df, images, cond=cond)
+
+
+def test_failed_rewrite_leaves_not_extracted_and_no_tmp(pipeline_outputs, monkeypatch):
+    cfg, df, images = pipeline_outputs
+    cond, _ = write(cfg, df, images)
+
+    def disk_full(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(np, "save", disk_full)
+    with pytest.raises(OSError, match="no space"):
+        write(cfg, df, images, cond=cond, arr=feats(df.height, 768, seed=1))
+    monkeypatch.undo()
+    assert validate_features(cfg.paths.features, "clip", cond, df, images) == ["not extracted"]
+    assert not list((cfg.paths.features / "clip").glob("*.tmp"))
+
+
+def test_write_refuses_when_source_changed_during_extraction(pipeline_outputs):
+    cfg, df, images = pipeline_outputs
+    cond = cfg.conditions[0]
+    with pytest.raises(FeatureError, match="changed during extraction"):
+        write_features(
+            cfg.paths.features,
+            "clip",
+            cond,
+            feats(df.height, 768),
+            df,
+            images,
+            EXTRACTOR,
+            source_array_sha256="0" * 64,
+        )
+    assert validate_features(cfg.paths.features, "clip", cond, df, images) == ["not extracted"]
 
 
 def test_validate_images_missing(pipeline_outputs):

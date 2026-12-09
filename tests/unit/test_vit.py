@@ -3,7 +3,8 @@ import pytest
 import timm
 import torch
 
-from spectrum.features.vit import MODELS, embed, extract, load_model, normalisation, pick_device
+from spectrum.features.registry import VIT_MODELS
+from spectrum.features.vit import embed, extract, load_model, normalisation, pick_device
 from spectrum.imageops import to_vit_input
 
 
@@ -20,7 +21,7 @@ def images(n: int, r: int, seed: int = 0) -> np.ndarray:
 
 
 def test_model_registry_matches_d004():
-    assert MODELS == {
+    assert VIT_MODELS == {
         "clip": "vit_base_patch16_clip_224.openai",
         "imagenet": "vit_base_patch16_224.augreg_in21k_ft_in1k",
     }
@@ -82,7 +83,7 @@ def test_load_model_architecture_without_weights(branch, mean):
     assert model.num_features == 768
     np.testing.assert_allclose(m, mean, rtol=1e-6)
     assert len(s) == 3
-    assert info["model"] == MODELS[branch]
+    assert info["model"] == VIT_MODELS[branch]
     assert info["timm"] == timm.__version__
     assert info["torch"] == torch.__version__
     assert info["pre_logits"] is True
@@ -100,3 +101,10 @@ def test_pick_device():
     assert pick_device("auto") == ("mps" if torch.backends.mps.is_available() else "cpu")
     with pytest.raises(ValueError, match="device"):
         pick_device("tpu")
+
+
+def test_pick_device_mps_unavailable(monkeypatch):
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    assert pick_device("auto") == "cpu"
+    with pytest.raises(ValueError, match="mps"):
+        pick_device("mps")

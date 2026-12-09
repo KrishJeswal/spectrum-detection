@@ -1,4 +1,6 @@
 import os
+import stat
+import sys
 
 import pytest
 
@@ -42,3 +44,13 @@ def test_fsyncs_before_replace(tmp_path, monkeypatch):
     )
     write_text_atomic(tmp_path / "x.txt", "data")
     assert calls == ["fsync", "replace"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_new_files_are_0644_and_rewrites_keep_the_mode(tmp_path):
+    path = tmp_path / "a.json"
+    write_text_atomic(path, "x")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+    path.chmod(0o640)
+    write_text_atomic(path, "y")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640

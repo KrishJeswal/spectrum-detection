@@ -16,6 +16,7 @@ from spectrum.features.registry import VIT_MODELS
 from spectrum.features.store import (
     BRANCH_DIMS,
     FeatureError,
+    source_hash,
     validate_features,
     write_features,
 )
@@ -67,6 +68,7 @@ def _extract_conditions(
     log = log_path(features_dir, branch)
     log.parent.mkdir(parents=True, exist_ok=True)
     for cond in pending:
+        source = source_hash(images_dir, cond, manifest)
         try:
             images = load_condition(images_dir, cond, manifest)
         except DegradeError as e:
@@ -76,7 +78,16 @@ def _extract_conditions(
         feats = compute(images, bar.update)
         seconds = time.perf_counter() - start
         bar.close()
-        write_features(features_dir, branch, cond, feats, manifest, images_dir, extractor)
+        write_features(
+            features_dir,
+            branch,
+            cond,
+            feats,
+            manifest,
+            images_dir,
+            extractor,
+            source_array_sha256=source,
+        )
         entry = {
             "condition": cond.id,
             "rows": len(images),

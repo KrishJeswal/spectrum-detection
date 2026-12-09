@@ -1,5 +1,4 @@
 import json
-import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +9,7 @@ import polars as pl
 from spectrum.config import Condition
 from spectrum.data.degrade import DegradeError, image_array_sha256
 from spectrum.data.manifest import id_hash
-from spectrum.fsutil import write_text_atomic
+from spectrum.fsutil import write_atomic, write_text_atomic
 
 BRANCH_DIMS = {"clip": 768, "imagenet": 768, "dct": 442}
 REQUIRED_FIELDS = (
@@ -42,7 +41,7 @@ def _check_branch(branch: str) -> int:
     return BRANCH_DIMS[branch]
 
 
-def _source_hash(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> str:
+def source_hash(images_dir: Path, cond: Condition, manifest: pl.DataFrame) -> str:
     try:
         return image_array_sha256(images_dir, cond, manifest)
     except DegradeError as e:
@@ -61,6 +60,8 @@ def write_features(
     manifest: pl.DataFrame,
     images_dir: Path,
     extractor: Mapping[str, object],
+    *,
+    source_array_sha256: str,
 ) -> None:
     dim = _check_branch(branch)
     if array.ndim != 2:
@@ -75,7 +76,9 @@ def write_features(
         raise FeatureError(f"{branch}/{cond.id}: dim {array.shape[1]}, expected {dim}")
     if not _all_finite(array):
         raise FeatureError(f"{branch}/{cond.id}: array has non-finite values")
-    source = _source_hash(images_dir, cond, manifest)
+    source = source_hash(images_dir, cond, manifest)
+    if source_array_sha256 != source:
+        raise FeatureError(f"{branch}/{cond.id}: source images changed during extraction; rerun")
 
     path, sidecar = (
         feature_path(features_dir, branch, cond),
@@ -83,10 +86,7 @@ def write_features(
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     sidecar.unlink(missing_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("wb") as f:
-        np.save(f, array)
-    os.replace(tmp, path)
+    write_atomic(path, lambda f: np.save(f, array))
     meta = {
         "branch": branch,
         "dim": dim,
@@ -130,7 +130,7 @@ def validate_features(
     if "manifest_sha256" in meta and meta["manifest_sha256"] != id_hash(manifest["image_id"]):
         problems.append("manifest hash differs: features were built from another manifest")
     try:
-        source = _source_hash(images_dir, cond, manifest)
+        source = source_hash(images_dir, cond, manifest)
     except FeatureError as e:
         problems.append(str(e))
     else:
