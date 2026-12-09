@@ -171,3 +171,13 @@ def test_cli_without_manifest_exits_2(built):
     result = cli(cfg_path, "degrade")
     assert result.exit_code == 2
     assert "data build" in result.output
+
+
+def test_cli_corrupt_manifest_exits_2(built):
+    _, _, cfg_path, images = built
+    images.parent.mkdir(parents=True)
+    (images.parent / "manifest.parquet").write_text("junk")
+    result = cli(cfg_path, "degrade")
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert "cannot read manifest" in result.output

@@ -169,3 +169,36 @@ def test_cli_missing_raw_exits_2(tmp_path, make_config):
     result = cli(make_config(tmp_path / "nope"))
     assert result.exit_code == 2
     assert "missing" in result.output
+
+
+def test_unreadable_source_names_the_file(build, raw_tree):
+    bad = raw_tree / "manjilkarki/Dataset/Train/Fake/fake_5.jpg"
+    bad.write_bytes(bad.read_bytes()[:200])
+    with pytest.raises(ValueError, match=r"fake_5\.jpg"):
+        build(raw_tree)
+
+
+def test_read_manifest_wraps_corrupt_file(tmp_path):
+    path = tmp_path / "manifest.parquet"
+    path.write_text("junk")
+    with pytest.raises(ValueError, match="cannot read manifest"):
+        read_manifest(path)
+
+
+def test_cli_unwritable_output_exits_2(tmp_path, raw_tree, make_config):
+    cfg = make_config(raw_tree)
+    (tmp_path / "processed").write_text("not a directory")
+    result = cli(cfg)
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert "processed" in result.output
+
+
+def test_cli_corrupt_existing_manifest_exits_2(tmp_path, raw_tree, make_config):
+    cfg = make_config(raw_tree)
+    (tmp_path / "processed").mkdir()
+    (tmp_path / "processed/manifest.parquet").write_text("junk")
+    result = cli(cfg)
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert "cannot read manifest" in result.output

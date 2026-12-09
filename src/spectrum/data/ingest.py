@@ -58,11 +58,14 @@ class Inspected(NamedTuple):
 
 
 def inspect(path: Path) -> Inspected:
-    md5 = md5_of(path)
-    with Image.open(path) as im:
-        return Inspected(
-            md5, phash_image(im), lap_mean_array(np.asarray(im.convert("L"))), *im.size
-        )
+    try:
+        md5 = md5_of(path)
+        with Image.open(path) as im:
+            return Inspected(
+                md5, phash_image(im), lap_mean_array(np.asarray(im.convert("L"))), *im.size
+            )
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read source image {path.as_posix()}: {e}") from e
 
 
 def _inspect_all(raw_root: Path, images: Sequence[RawImage], workers: int) -> list[Inspected]:

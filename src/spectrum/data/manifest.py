@@ -50,6 +50,9 @@ def write_manifest(df: pl.DataFrame, path: Path) -> None:
 
 
 def read_manifest(path: Path) -> pl.DataFrame:
-    df = pl.read_parquet(path)
+    try:
+        df = pl.read_parquet(path)
+    except pl.exceptions.PolarsError as e:
+        raise ValueError(f"cannot read manifest {path}: {e}") from e
     validate(df)
     return df
