@@ -76,3 +76,36 @@ def test_cli_report_dct(dct_done):
     result = runner.invoke(app, ["-c", str(cfg_path), "report", "dct"])
     assert result.exit_code == 0, result.output
     assert (cfg.paths.results / "figures" / "dct_radial_r32.png").exists()
+
+
+@pytest.mark.parametrize("split", ["tran", "nope"])
+def test_unknown_split_is_rejected(dct_done, tmp_path, split):
+    cfg, df, images, _ = dct_done
+    with pytest.raises(ValueError, match="split"):
+        dct_figures(cfg.paths.features, images, df, cfg.conditions, tmp_path, split=split)
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_does_not_switch_the_global_matplotlib_backend(dct_done, tmp_path):
+    import matplotlib
+
+    matplotlib.use("svg")
+    before = matplotlib.get_backend()
+    cfg, df, images, _ = dct_done
+    dct_figures(cfg.paths.features, images, df, cfg.conditions, tmp_path)
+    assert matplotlib.get_backend() == before
+
+
+def test_profiles_follow_params():
+    from spectrum.features.dct import DCTParams
+
+    params = DCTParams(block=4, radial_bins=8)
+    feats = np.zeros((2, params.dim), dtype=np.float32)
+    feats[1, :15] = 1.0
+    feats[1, -8:] = 2.0
+    real, fake = ac_grid(feats, np.array([0, 1]), level=0, params=params)
+    assert real.shape == (4, 4)
+    assert fake[0, 1] == 1.0
+    prof = radial_profile(feats, np.array([0, 1]), params=params)
+    np.testing.assert_allclose(prof["diff"], 2.0)
+    assert prof["diff"].shape == (8,)
