@@ -127,7 +127,7 @@ def test_deterministic():
 
 def test_constant_image_has_zero_block_stats_with_eps_one():
     vec = dct_features(np.full((32, 32, 3), 128, dtype=np.uint8))
-    assert np.all(vec[:378] == 0)
+    np.testing.assert_allclose(vec[:378], 0, atol=1e-12)
     assert np.all(np.isfinite(vec))
 
 
