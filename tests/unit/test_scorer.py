@@ -99,3 +99,41 @@ def test_cli_trains_and_writes_the_model(make_pipeline):
     out = cfg.paths.results / "demo" / "dct_scorer.json"
     assert "r32_qnone" in json.loads(out.read_text(encoding="utf-8"))["conditions"]
     assert "r32_qnone" in result.output
+
+
+def test_fusion_export_is_the_evaluated_lr_fit(eval_pipeline):
+    import polars as pl
+
+    from spectrum.eval.run import grid_of, run_eval
+    from spectrum.scorer import predict_logit, train_fusion_scorers
+
+    cfg, df, _ = eval_pipeline
+    out, _ = run_eval(cfg, df, feature_sets=["dct+clip"], heads=["lr"], log=lambda _: None)
+    images = cfg.paths.processed / "images"
+    model = train_fusion_scorers(cfg.paths.features, images, df, cfg.conditions, grid_of(cfg))
+    assert model["features"] == "dct+clip"
+    for row in out.filter(pl.col("seed") == 0).iter_rows(named=True):
+        entry = model["conditions"][row["condition"]]
+        assert json.loads(row["params"]) == {"C": entry["C"]}
+        assert entry["val_auc"] == row["val_auc"]
+        assert entry["threshold_logit"] == row["threshold"]
+        assert entry[f"{row['eval_set']}_auc"] == pytest.approx(row["auc"], abs=1e-12)
+    entry = next(iter(model["conditions"].values()))
+    assert predict_logit(entry, np.asarray(entry["mean"])) == pytest.approx(entry["intercept"])
+
+
+def test_cli_export_writes_the_fusion_model(eval_pipeline):
+    cfg, _, cfg_path = eval_pipeline
+    result = CliRunner().invoke(app, ["-c", str(cfg_path), "demo", "export"])
+    assert result.exit_code == 0, result.output
+    out = json.loads((cfg.paths.results / "demo" / "fusion_scorer.json").read_text("utf-8"))
+    assert set(out["conditions"]) == {c.id for c in cfg.conditions}
+    assert "xtest AUC" in result.output
+
+
+def test_cli_export_without_clip_features_explains(make_pipeline):
+    cfg, df, images, cfg_path = make_pipeline(resolutions=[32], jpeg_qualities=["none"])
+    extract_dct(cfg.paths.features, images, df, cfg.conditions)
+    result = CliRunner().invoke(app, ["-c", str(cfg_path), "demo", "export"])
+    assert result.exit_code == 2
+    assert "demo export failed" in result.output

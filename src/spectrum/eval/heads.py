@@ -27,14 +27,18 @@ class Fit:
     n_iter: int = 0
 
 
-def standardise(train: np.ndarray, *others: np.ndarray) -> list[np.ndarray]:
+def standardisation(train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     # As sklearn's StandardScaler: zero-variance columns get scale 1, so a column that is constant
     # everywhere (r32 DCT's single-block scale) stays exactly 0 on every split.
     x = np.asarray(train, dtype=np.float64)
-    mean = x.mean(axis=0)
     scale = x.std(axis=0)
     scale[scale == 0] = 1.0
-    return [(np.asarray(a, dtype=np.float64) - mean) / scale for a in (x, *others)]
+    return x.mean(axis=0), scale
+
+
+def standardise(train: np.ndarray, *others: np.ndarray) -> list[np.ndarray]:
+    mean, scale = standardisation(train)
+    return [(np.asarray(a, dtype=np.float64) - mean) / scale for a in (train, *others)]
 
 
 def _candidates(head: str, grid: Grid, seed: int) -> list[tuple[str, dict[str, Any], Any]]:

@@ -104,3 +104,59 @@ def load_scorer(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+FUSION_MODEL = "dct+clip-logistic-regression"
+FUSION_FEATURES = "dct+clip"
+FUSION_NOTE = (
+    "Phase 04 model for the demo: per condition, dct (442) + clip (768) features standardised "
+    "with train statistics, logistic regression with C chosen by val AUC, threshold by val "
+    "Youden J on the decision function (deterministic, so this is the evaluated fit). "
+    "Scores are P(fake) = sigmoid(logit)."
+)
+
+
+def _sigmoid(v: float) -> float:
+    return float(1.0 / (1.0 + np.exp(-v)))
+
+
+def train_fusion_scorers(
+    features_dir: Path,
+    images_dir: Path,
+    manifest: pl.DataFrame,
+    conditions: Sequence[Condition],
+    grid: Any,
+) -> dict[str, Any]:
+    from spectrum.eval.heads import fit_head, score, standardisation
+    from spectrum.eval.metrics import auc
+    from spectrum.eval.run import Split, load_feature_set
+
+    split = Split.of(manifest)
+    y, rows = split.labels, split.rows
+    out: dict[str, Any] = {}
+    for cond in conditions:
+        x = load_feature_set(features_dir, images_dir, manifest, cond, FUSION_FEATURES)
+        mean, scale = standardisation(x[rows["train"]])
+        z = {s: (np.asarray(x[r], dtype=np.float64) - mean) / scale for s, r in rows.items()}
+        fit = fit_head("lr", z["train"], y[rows["train"]], z["val"], y[rows["val"]], grid, 0)
+        entry: dict[str, Any] = {
+            "C": fit.params["C"],
+            "mean": mean.tolist(),
+            "scale": scale.tolist(),
+            "coef": fit.model.coef_[0].tolist(),
+            "intercept": float(fit.model.intercept_[0]),
+            "threshold_logit": fit.threshold,
+            "threshold": _sigmoid(fit.threshold),
+            "val_auc": fit.val_auc,
+            "n_train": len(rows["train"]),
+            "test_auc": auc(y[rows["test"]], score(fit, z["test"])),
+            "xtest_auc": auc(y[rows["xtest"]], score(fit, z["xtest"])),
+        }
+        out[cond.id] = entry
+    return {
+        "model": FUSION_MODEL,
+        "features": FUSION_FEATURES,
+        "note": FUSION_NOTE,
+        "manifest_sha256": id_hash(manifest["image_id"]),
+        "conditions": out,
+    }

@@ -469,6 +469,39 @@ def demo_train_dct(ctx: typer.Context) -> None:
     typer.echo(f"written {out}")
 
 
+@demo_app.command("export")
+def demo_export(ctx: typer.Context) -> None:
+    """Export the demo's dct+clip logistic-regression classifiers (one per condition) as JSON."""
+    import json
+
+    from spectrum.eval.run import EvalError, grid_of
+    from spectrum.features.store import FeatureError
+    from spectrum.fsutil import write_text_atomic
+    from spectrum.scorer import train_fusion_scorers
+
+    cfg: Config = ctx.obj
+    out = cfg.paths.results / "demo" / "fusion_scorer.json"
+    try:
+        model = train_fusion_scorers(
+            cfg.paths.features,
+            cfg.paths.processed / "images",
+            _manifest(cfg),
+            cfg.conditions,
+            grid_of(cfg),
+        )
+        out.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(out, json.dumps(model) + "\n")
+    except (FeatureError, EvalError, ValueError, OSError) as e:
+        typer.echo(f"demo export failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for cid, e in model["conditions"].items():
+        typer.echo(
+            f"{cid}: C={e['C']:g}, val AUC {e['val_auc']:.4f}, test AUC {e['test_auc']:.4f}, "
+            f"xtest AUC {e['xtest_auc']:.4f}"
+        )
+    typer.echo(f"written {out}")
+
+
 @demo_app.command("run")
 def demo_run(
     ctx: typer.Context,
