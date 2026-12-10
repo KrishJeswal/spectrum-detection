@@ -502,6 +502,22 @@ def demo_export(ctx: typer.Context) -> None:
     typer.echo(f"written {out}")
 
 
+@demo_app.command("space")
+def demo_space(
+    out: Annotated[Path, typer.Option("--out", help="Space folder to write.")] = Path("dist/space"),
+) -> None:
+    """Assemble a self-contained Hugging Face Space (app, package, classifiers, requirements)."""
+    from spectrum.space import SpaceError, assemble_space
+
+    root = Path(__file__).resolve().parents[2]
+    try:
+        files = assemble_space(root, out)
+    except (SpaceError, OSError) as e:
+        typer.echo(f"demo space failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    typer.echo(f"wrote {len(files)} files to {out}; push that folder to the Space repo")
+
+
 @demo_app.command("run")
 def demo_run(
     ctx: typer.Context,
