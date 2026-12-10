@@ -53,3 +53,10 @@ def test_eval_end_to_end_with_real_weights(raw_tree, make_config, eval_sizes, tm
     deltas = pl.read_parquet(cfg.paths.results / "deltas.parquet")
     assert deltas.height == 1 * 2 * 2 * 3 * 1
     assert deltas.filter(pl.col("best_single")).height == 2 * 2
+    out = spectrum(cfg_path, "report", "plots", cwd=tmp_path)
+    figures = cfg.paths.results / "figures"
+    for stem in ("auc_vs_resolution", "auc_heatmap", "cross_dataset_drop", "delta_forest"):
+        assert (figures / f"{stem}.png").stat().st_size > 0
+        assert str(figures / f"{stem}.csv") in out
+    assert (figures / "claims.csv").exists()
+    assert (figures / "dct_radial_r32.png").exists()
