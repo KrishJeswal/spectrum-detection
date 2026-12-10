@@ -378,7 +378,7 @@ def report_plots(ctx: typer.Context) -> None:
     cfg: Config = ctx.obj
     out = cfg.paths.results / "figures"
     try:
-        paths = results_figures(*load_results(cfg.paths.results), out)
+        paths = results_figures(*load_results(cfg.paths.results), out, cfg.eval.n_bootstrap)
         paths += dct_figures(
             cfg.paths.features, cfg.paths.processed / "images", _manifest(cfg), cfg.conditions, out
         )

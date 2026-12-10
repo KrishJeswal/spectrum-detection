@@ -71,6 +71,7 @@ def synthetic_deltas() -> pl.DataFrame:
                     "lo": d - 0.001,
                     "hi": d + 0.001,
                     "claim": "fusion better" if head == "lr" else "no claim",
+                    "p_le_0": 0.0 if head == "lr" else 0.5,
                 }
             )
     return pl.DataFrame(rows, schema_overrides={"jpeg_quality": pl.Int64})
@@ -115,7 +116,7 @@ def test_every_figure_has_a_png_and_a_csv(tmp_path):
     out = tmp_path / "figures"
     written = results_figures(*load_results(results), out)
     names = {p.name for p in written}
-    assert names == {f"{stem}.{ext}" for stem in FIGURES for ext in ("png", "csv")}
+    assert names == {f"{stem}.{ext}" for stem in FIGURES for ext in ("png", "csv")} | {"claims.csv"}
     for p in written:
         assert p.stat().st_size > 0
 
@@ -218,3 +219,31 @@ def test_nan_auc_rows_do_not_break_the_heatmap(tmp_path):
     m.write_parquet(results / "metrics.parquet")
     written = results_figures(*load_results(results), tmp_path / "figures")
     assert written
+
+
+def test_holm_steps_down_and_stops_at_the_first_failure():
+    from spectrum.viz.results import holm
+
+    assert holm([0.01, 0.04, 0.03, 0.005], alpha=0.05).tolist() == [True, False, False, True]
+    assert holm([0.001, 0.001], alpha=0.05).tolist() == [True, True]
+    assert holm([0.2, 0.3]).tolist() == [False, False]
+
+
+def test_claims_table_intersection_union_p_values():
+    from spectrum.viz.results import claims_table
+
+    d = synthetic_deltas().with_columns(pl.lit(0.0).alias("p_le_0"))
+    d = d.with_columns(
+        pl.when(pl.col("head") == "mlp").then(0.5).otherwise(pl.col("p_le_0")).alias("p_le_0")
+    )
+    t = claims_table(d, n_boot=1000)
+    assert t.height == 12 * 2 * 2
+    lr = t.filter(pl.col("head") == "lr").row(0, named=True)
+    assert lr["p_better"] == pytest.approx(1 / 1001)
+    assert lr["p_two_sided"] == pytest.approx(2 / 1001)
+    assert lr["holm_two_sided"] is False  # 2/1001 > 0.05/48: the bootstrap floor
+    assert lr["holm_better"] is True
+    mlp = t.filter(pl.col("head") == "mlp").row(0, named=True)
+    assert mlp["holm_better"] is False
+    assert lr["claim"] == "fusion better"
+    assert lr["delta_mean"] == pytest.approx(0.002)

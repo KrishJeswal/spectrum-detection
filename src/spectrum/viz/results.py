@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
 
@@ -491,7 +492,62 @@ def _delta_forest(deltas: pl.DataFrame, out: Path) -> list[Path]:
     return [png, csv_path]
 
 
-def results_figures(metrics: pl.DataFrame, deltas: pl.DataFrame, out_dir: Path) -> list[Path]:
+def holm(p_values: Sequence[float] | np.ndarray, alpha: float = 0.05) -> np.ndarray:
+    """Holm step-down: reject in ascending p order while p <= alpha / (m - k)."""
+    p = np.asarray(p_values, dtype=float)
+    reject = np.zeros(len(p), dtype=bool)
+    for k, i in enumerate(np.argsort(p, kind="stable")):
+        if p[i] > alpha / (len(p) - k):
+            break
+        reject[i] = True
+    return reject
+
+
+def claims_table(deltas: pl.DataFrame, n_boot: int, alpha: float = 0.05) -> pl.DataFrame:
+    """Family-wise view of the fusion-vs-best-single claims (one per condition, head, eval set).
+
+    A claim needs every seed to agree (intersection-union), so its p-value is the largest
+    per-seed bootstrap p, with the add-one correction (k + 1) / (B + 1). Holm runs over all
+    claims, two-sided (as pre-registered in D-017) and one-sided for "fusion better" (post hoc).
+    With B resamples no p falls below 1 / (B + 1), which caps what a correction can confirm."""
+    best = deltas.filter(pl.col("best_single"))
+    t = (
+        best.group_by("condition", "resolution", "jpeg_quality", "head", "eval_set", "baseline")
+        .agg(
+            pl.col("claim").first(),
+            pl.col("delta").mean().alias("delta_mean"),
+            pl.col("lo").min().alias("lo_min"),
+            pl.col("hi").max().alias("hi_max"),
+            ((pl.col("p_le_0") * n_boot + 1) / (n_boot + 1)).max().alias("p_better"),
+            (((1 - pl.col("p_le_0")) * n_boot + 1) / (n_boot + 1)).max().alias("p_worse"),
+        )
+        .with_columns(
+            pl.min_horizontal(pl.lit(1.0), 2 * pl.min_horizontal("p_better", "p_worse")).alias(
+                "p_two_sided"
+            )
+        )
+    )
+    t = _cond_order(t).sort("resolution", "_q", "head", "eval_set").drop("_q")
+    return t.with_columns(
+        pl.Series("holm_two_sided", holm(t["p_two_sided"].to_numpy(), alpha)),
+        pl.Series("holm_better", holm(t["p_better"].to_numpy(), alpha)),
+    )
+
+
+def _claims_csv(deltas: pl.DataFrame, n_boot: int, out: Path) -> Path:
+    t = claims_table(deltas, n_boot)
+    path = out / "claims.csv"
+    write_csv(
+        path,
+        t.columns,
+        [[round(v, 6) if isinstance(v, float) else v for v in r] for r in t.iter_rows()],
+    )
+    return path
+
+
+def results_figures(
+    metrics: pl.DataFrame, deltas: pl.DataFrame, out_dir: Path, n_boot: int = 1000
+) -> list[Path]:
     summary = summarise_metrics(metrics)
     _require(summary)
     if not deltas.filter(pl.col("best_single")).height:
@@ -502,4 +558,5 @@ def results_figures(metrics: pl.DataFrame, deltas: pl.DataFrame, out_dir: Path) 
         *_auc_heatmap(summary, out_dir),
         *_cross_dataset_drop(summary, out_dir),
         *_delta_forest(deltas, out_dir),
+        _claims_csv(deltas, n_boot, out_dir),
     ]
