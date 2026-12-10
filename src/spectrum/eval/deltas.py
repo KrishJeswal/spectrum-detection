@@ -50,7 +50,7 @@ def run_deltas(
         for i, s in enumerate(EVAL_SETS)
         for seed in seeds
     }
-    sha = git_state()["sha"]
+    git = git_state()
     rows = []
     for cond in conditions:
         recs = {
@@ -66,7 +66,8 @@ def run_deltas(
                 seeds,
                 grid_of(cfg),
                 eval_dir(cfg),
-                fit_sha=sha,
+                fit_sha=git["sha"],
+                fit_dirty=git["dirty"],
             )
         }
         for head in heads:
@@ -86,7 +87,14 @@ def run_deltas(
                             weights[(s, seed)],
                             cfg.eval.ci_level,
                         )
-                        per_seed.append({"seed": seed, **d})
+                        per_seed.append(
+                            {
+                                "seed": seed,
+                                **d,
+                                "fit_sha": recs[(FUSION, head, seed)]["fit_sha"],
+                                "baseline_fit_sha": recs[(branch, head, seed)]["fit_sha"],
+                            }
+                        )
                     verdict = claim([d["lo"] for d in per_seed], [d["hi"] for d in per_seed])
                     for d in per_seed:
                         rows.append(

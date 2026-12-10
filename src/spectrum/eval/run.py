@@ -122,7 +122,8 @@ def _read_cache(path: Path, binding: str) -> dict[str, Any] | None:
     try:
         with np.load(path) as z:
             meta = json.loads(str(z["meta"]))
-            if meta.get("binding") != binding:
+            # A fit made from uncommitted code can't be tied to any commit, so it is never reused.
+            if meta.get("binding") != binding or meta.get("fit_dirty") is True:
                 return None
             return {**meta, **{s: np.array(z[s]) for s in EVAL_SETS}}
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
@@ -139,10 +140,13 @@ def _write_cache(path: Path, meta: dict[str, Any], scores: dict[str, np.ndarray]
     write_atomic(path, save)
 
 
-def _fit_meta(fit: Fit, seconds: float, binding: str, fit_sha: str, reused: bool) -> dict[str, Any]:
+def _fit_meta(
+    fit: Fit, seconds: float, binding: str, fit_sha: str, fit_dirty: bool | None, reused: bool
+) -> dict[str, Any]:
     return {
         "binding": binding,
         "fit_sha": fit_sha,
+        "fit_dirty": fit_dirty,
         "reused": reused,
         "params": fit.params,
         "val_auc": fit.val_auc,
@@ -167,17 +171,20 @@ def score_condition(
     labels: np.ndarray | None = None,
     tag: str = "",
     fit_sha: str = "unknown",
+    fit_dirty: bool | None = None,
+    branch_hashes: dict[str, str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield one record per (feature set, head, seed): fit meta + test/xtest scores, from the
     cache when it is bound to the same inputs. `labels` overrides train/val labels (controls;
-    give them a distinct `tag` and cache_dir)."""
+    give them a distinct `tag` and cache_dir). Callers that score one condition many times pass
+    `branch_hashes` from `feature_hashes` (the features are then already validated)."""
     y = split.labels if labels is None else labels
     tr, va = split.rows["train"], split.rows["val"]
-    check_features(features_dir, images_dir, manifest, [cond], feature_sets)
-    hashes = {
-        b: file_sha256(feature_path(features_dir, b, cond))
-        for b in dict.fromkeys(b for fs in feature_sets for b in FEATURE_SETS[fs])
-    }
+    hashes = (
+        feature_hashes(features_dir, images_dir, manifest, cond, feature_sets)
+        if branch_hashes is None
+        else branch_hashes
+    )
     for fs in feature_sets:
         todo = []
         for head in heads:
@@ -194,25 +201,36 @@ def score_condition(
         x = load_feature_set(features_dir, images_dir, manifest, cond, fs)
         z_tr, z_va, *z_eval = standardise(x[tr], x[va], *(x[split.rows[s]] for s in EVAL_SETS))
         del x
-        lr_fit: tuple[Fit, float] | None = None
+        lr_fit: Fit | None = None
         for head, seed, binding, path in todo:
             start = time.perf_counter()
+            # LR (lbfgs) is deterministic: one fit serves every seed.
             reused = head == "lr" and lr_fit is not None
-            if reused:
-                assert lr_fit is not None
-                fit, seconds = (
-                    lr_fit[0],
-                    0.0,
-                )  # LR (lbfgs) is deterministic: one fit serves every seed.
+            if head == "lr" and lr_fit is not None:
+                fit, seconds = lr_fit, 0.0
             else:
                 fit = fit_head(head, z_tr, y[tr], z_va, y[va], grid, seed)
                 seconds = time.perf_counter() - start
                 if head == "lr":
-                    lr_fit = (fit, seconds)
+                    lr_fit = fit
             scores = {s: score(fit, z) for s, z in zip(EVAL_SETS, z_eval, strict=True)}
-            meta = _fit_meta(fit, seconds, binding, fit_sha, reused)
+            meta = _fit_meta(fit, seconds, binding, fit_sha, fit_dirty, reused)
             _write_cache(path, meta, scores)
             yield {"feature_set": fs, "head": head, "seed": seed, "cached": False, **meta, **scores}
+
+
+def feature_hashes(
+    features_dir: Path,
+    images_dir: Path,
+    manifest: pl.DataFrame,
+    cond: Condition,
+    feature_sets: Sequence[str],
+) -> dict[str, str]:
+    check_features(features_dir, images_dir, manifest, [cond], feature_sets)
+    return {
+        b: file_sha256(feature_path(features_dir, b, cond))
+        for b in dict.fromkeys(b for fs in feature_sets for b in FEATURE_SETS[fs])
+    }
 
 
 def check_features(
@@ -240,6 +258,12 @@ def git_state(root: Path | None = None) -> dict[str, Any]:
 
     try:
         top = Path(git("rev-parse", "--show-toplevel", cwd=root))
+        # A non-editable install lives in the ignored .venv; HEAD would not describe that code.
+        ignored = subprocess.run(
+            ["git", "check-ignore", "-q", str(root)], cwd=top, capture_output=True, check=False
+        )
+        if ignored.returncode == 0:
+            return {"sha": "unknown", "dirty": None}
         sha = git("rev-parse", "HEAD", cwd=top)
         # Untracked sources count; the run's own outputs under results/ and data/ don't.
         dirty = git("status", "--porcelain", "--", ".", ":!results", ":!data", cwd=top)
@@ -321,12 +345,14 @@ def run_eval(
             grid,
             eval_dir(cfg),
             fit_sha=git["sha"],
+            fit_dirty=git["dirty"],
         ):
             entry = {
                 "condition": cond.id,
                 **{k: rec[k] for k in ("feature_set", "head", "seed", "cached", "params")},
                 **{k: rec[k] for k in ("val_auc", "n_iter", "seconds")},
                 "fit_sha": rec.get("fit_sha", "unknown"),
+                "fit_dirty": rec.get("fit_dirty"),
                 "reused": rec.get("reused", False),
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
             }

@@ -10,9 +10,11 @@ from spectrum.eval.bootstrap import bootstrap_ci, cluster_weights
 from spectrum.eval.metrics import youden_threshold
 from spectrum.eval.run import (
     EVAL_SETS,
+    METRIC_COLUMNS,
     Log,
     Split,
     eval_dir,
+    feature_hashes,
     git_state,
     grid_of,
     score_condition,
@@ -81,9 +83,10 @@ def run_controls(
         for i, s in enumerate(EVAL_SETS)
     }
     y_test = split.labels[split.rows["test"]]
-    sha = git_state()["sha"]
+    git = git_state()
     records = []
     for cond in conditions:
+        hashes = feature_hashes(cfg.paths.features, images_dir, manifest, cond, [FEATURE_SET])
         for perm in range(n_perm):
             labels = shuffled_labels(split, cfg.data.seed, perm)
             (rec,) = score_condition(
@@ -98,7 +101,9 @@ def run_controls(
                 grid,
                 cache / f"perm{perm:03d}",
                 labels=labels,
-                fit_sha=sha,
+                fit_sha=git["sha"],
+                fit_dirty=git["dirty"],
+                branch_hashes=hashes,
                 tag=f"label-shuffle:{cfg.data.seed}:{perm}",
             )
             ci = bootstrap_ci(y_test, rec["test"], weights["test"], rec["threshold"], level)
@@ -118,10 +123,13 @@ def run_controls(
                     "auc_lo": ci["auc_lo"],
                     "auc_hi": ci["auc_hi"],
                     "val_auc": rec["val_auc"],
+                    "fit_sha": rec["fit_sha"],
                 }
             )
     per_fit = pl.DataFrame(records)
-    summary = summarise(per_fit, len(conditions))
+    summary = summarise(per_fit, len(conditions)).with_columns(
+        pl.lit(",".join(sorted(set(per_fit["fit_sha"].to_list())))).alias("fit_sha")
+    )
     shortcut = _lap_mean_rows(manifest, split, weights, level)
     write_parquet(pl.concat([per_fit, shortcut], how="diagonal"), _out(cfg, "controls"))
     write_parquet(summary, _out(cfg, "controls_summary"))
@@ -144,9 +152,8 @@ def _lap_mean_rows(
             {
                 "kind": "shortcut_lap_mean",
                 "eval_set": s,
-                "auc": ci["auc"],
-                "auc_lo": ci["auc_lo"],
-                "auc_hi": ci["auc_hi"],
+                **{k: ci[k] for k in METRIC_COLUMNS},
+                "threshold": threshold,
             }
         )
     return pl.DataFrame(rows)

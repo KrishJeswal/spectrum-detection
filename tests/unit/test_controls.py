@@ -89,3 +89,31 @@ def test_cli_eval_controls(eval_pipeline):
         runner.invoke(app, ["-c", str(cfg_path), "eval", "controls", "--n-perm", "1"]).exit_code
         == 2
     )
+
+
+def test_control_rows_carry_provenance_and_shortcut_metrics(eval_pipeline):
+    cfg, df, _ = eval_pipeline
+    fits, summary = run_controls(cfg, df, n_perm=2, log=lambda _: None)
+    assert set(fits["fit_sha"].to_list()) == {"0" * 40}
+    assert set(summary["fit_sha"].to_list()) == {"0" * 40}
+    full = pl.read_parquet(cfg.paths.results / "controls.parquet")
+    lap = full.filter(pl.col("kind") == "shortcut_lap_mean")
+    for col in ("eer", "acc", "acc_lo", "acc_hi", "threshold"):
+        assert lap[col].null_count() == 0
+    assert lap["threshold"].n_unique() == 1
+
+
+def test_feature_files_are_hashed_once_per_condition(eval_pipeline, monkeypatch):
+    from spectrum.eval import run as run_mod
+
+    cfg, df, _ = eval_pipeline
+    calls: list[str] = []
+    real = run_mod.file_sha256
+
+    def counting(path):
+        calls.append(str(path))
+        return real(path)
+
+    monkeypatch.setattr(run_mod, "file_sha256", counting)
+    run_controls(cfg, df, n_perm=3, log=lambda _: None)
+    assert len(calls) == 2 * len(cfg.conditions)

@@ -69,3 +69,10 @@ def test_cli_eval_deltas(eval_pipeline, tmp_path):
     out = runner.invoke(app, ["-c", str(cfg_path), "eval", "deltas"])
     assert out.exit_code == 0, out.output
     assert "deltas.parquet" in out.output
+
+
+def test_delta_rows_carry_both_fits_commits(eval_pipeline, tmp_path):
+    cfg, df, _ = eval_pipeline
+    out = run_deltas(cfg, df, log=lambda _: None)
+    assert set(out["fit_sha"].to_list()) == {"0" * 40}
+    assert set(out["baseline_fit_sha"].to_list()) == {"0" * 40}

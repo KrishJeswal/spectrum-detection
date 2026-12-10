@@ -184,3 +184,19 @@ def eval_pipeline(make_pipeline):
             cfg.paths.features, images, df, branch, cfg.conditions, "cpu", 16, loader=_standin_vit
         )
     return cfg, df, cfg_path
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_git_state(monkeypatch):
+    # Without an explicit repo root, runs would read this checkout's state: a dirty working tree
+    # would make every cached fit untrusted and the caching tests environment-dependent.
+    from spectrum.eval import controls, deltas
+    from spectrum.eval import run as run_mod
+
+    real = run_mod.git_state
+
+    def fake(root=None):
+        return real(root) if root is not None else {"sha": "0" * 40, "dirty": False}
+
+    for mod in (run_mod, controls, deltas):
+        monkeypatch.setattr(mod, "git_state", fake)

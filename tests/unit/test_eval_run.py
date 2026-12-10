@@ -266,3 +266,34 @@ def test_git_state_counts_untracked_source_as_dirty(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "new_module.py").write_text("x = 1\n", encoding="utf-8")
     assert run_mod.git_state(tmp_path / "src")["dirty"] is True
+
+
+def test_fits_made_on_a_dirty_tree_are_never_reused(eval_pipeline, tmp_path, monkeypatch):
+    cfg, df, _ = eval_pipeline
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "c" * 40, "dirty": True})
+    _, run_dir = run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
+    entries = [json.loads(x) for x in (run_dir / "log.jsonl").read_text().splitlines()]
+    assert {e["fit_dirty"] for e in entries} == {True}
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "c" * 40, "dirty": False})
+    lines: list[str] = []
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
+    assert not _lr_line(lines, cfg).endswith("(cached)")
+    lines.clear()
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
+    assert _lr_line(lines, cfg).endswith("(cached)")
+
+
+def test_git_state_unknown_inside_an_ignored_folder(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    git("add", ".gitignore")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")
+    pkg = tmp_path / ".venv" / "site-packages" / "spectrum"
+    pkg.mkdir(parents=True)
+    assert run_mod.git_state(pkg) == {"sha": "unknown", "dirty": None}
+    assert len(run_mod.git_state(tmp_path)["sha"]) == 40
