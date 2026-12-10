@@ -15,7 +15,7 @@ from spectrum.scorer import FUSION_FEATURES, load_scorer, predict_proba
 from spectrum.viz.style import TIMES
 
 SOURCE_SIZE = 256
-CARD_HEIGHT = "56vh"
+CARD_HEIGHT = "calc(56 * var(--sd-vh))"
 RESOLUTIONS = (32, 64, 128)
 QUALITIES = ("none", "90", "75", "50")
 # Neutral palette on a forced black page; series differ by shade and line style.
@@ -263,7 +263,15 @@ def ac_figure(result: dict[str, Any]):
     return fig
 
 
+# Hugging Face shows the app in an iframe that grows to fit its content, so anything sized in vh
+# grows with it without end. Embedded pages use a fixed height unit instead.
+HEAD = """<script>
+if (window.self !== window.top) document.documentElement.classList.add("sd-embedded");
+</script>"""
+
 CSS = """
+:root { --sd-vh: 1vh; }
+:root.sd-embedded { --sd-vh: 7.2px; }
 .gradio-container { max-width: none !important; margin: 0 !important; padding: 0 !important; }
 footer { display: none !important; }
 /* The pages link to each other themselves; gr.Navbar(visible=False) doesn't hide Gradio's page
@@ -273,8 +281,9 @@ html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 #sd-main { gap: 0 !important; }
 #sd-landing, #sd-landing > div { padding: 0 !important; margin: 0 !important; }
-.sd-sec { min-height: 100vh; box-sizing: border-box; max-width: 1040px; margin: 0 auto;
-  padding: 12vh 24px; display: flex; flex-direction: column; justify-content: center; }
+.sd-sec { min-height: calc(100 * var(--sd-vh)); box-sizing: border-box; max-width: 1040px;
+  margin: 0 auto; padding: calc(12 * var(--sd-vh)) 24px; display: flex; flex-direction: column;
+  justify-content: center; }
 .sd-sec + .sd-sec { border-top: 1px solid #1a1a1a; }
 .sd-landing h1 { font-size: clamp(2.6rem, 7vw, 5.2rem); font-weight: 600; line-height: 1;
   letter-spacing: -0.045em; margin: 0 0 22px; color: #fafafa; }
@@ -322,10 +331,10 @@ html { scroll-behavior: smooth; }
 .sd-landing .sd-small { margin-top: 18px; font-size: 0.75rem; color: #8a8a8a; }
 .sd-link:focus-visible, .sd-button:focus-visible { outline: 2px solid #fafafa;
   outline-offset: 4px; }
-#sd-demo { max-width: 1120px; margin: 0 auto; padding: 0 24px 80px; min-height: 100vh;
-  box-sizing: border-box; gap: 28px !important; }
+#sd-demo { max-width: 1120px; margin: 0 auto; padding: 0 24px 80px;
+  min-height: calc(100 * var(--sd-vh)); box-sizing: border-box; gap: 28px !important; }
 #sd-top { display: flex; justify-content: space-between; align-items: center;
-  padding: 22px 0; margin-bottom: 4vh; border-bottom: 1px solid #262626;
+  padding: 22px 0; margin-bottom: calc(4 * var(--sd-vh)); border-bottom: 1px solid #262626;
   font-family: var(--font-mono); font-size: 0.8rem; }
 #sd-top a { color: #e5e5e5 !important; text-decoration: none; }
 #sd-top a:hover { color: #fafafa !important; text-decoration: underline; }
@@ -342,7 +351,7 @@ html { scroll-behavior: smooth; }
 @media (max-width: 760px) {
   .sd-hero-sec, .sd-cols { grid-template-columns: 1fr; }
   .sd-steps { grid-template-columns: 1fr 1fr; }
-  .sd-sec { padding: 10vh 16px; }
+  .sd-sec { padding: calc(10 * var(--sd-vh)) 16px; }
   #sd-demo { padding: 0 16px 56px; }
   #sd-settings .wrap { flex-wrap: wrap !important; }
 }
@@ -415,7 +424,9 @@ def _theme():
 
 def launch(app, **kwargs: Any) -> None:
     # Gradio 6 takes theme and css at launch time, not in the Blocks constructor.
-    app.launch(theme=_theme(), css=CSS, **kwargs)
+    # Spaces turn SSR on by default, and its client-side router breaks the landing page's links to
+    # the demo: the URL changes but the page doesn't.
+    app.launch(theme=_theme(), css=CSS, head=HEAD, ssr_mode=False, **kwargs)
 
 
 def default_scorer_path(figures_dir: Path) -> Path:

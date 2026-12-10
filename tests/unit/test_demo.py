@@ -1,4 +1,5 @@
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -286,3 +287,27 @@ def test_transparent_upload_reaches_the_model_on_white(refs, fusion, tmp_path):
     assert isinstance(uploaded, Image.Image)
     out = analyse(uploaded, Condition(64, None), refs, fusion, StubEmbedder())
     assert (out["degraded"] == 255).all()
+
+
+def test_only_the_height_unit_uses_the_viewport():
+    # Any other vh length makes the Space's auto-resized iframe grow without end.
+    from spectrum.demo import CARD_HEIGHT, CSS, HEAD
+
+    assert re.findall(r"[\d.]+[dsl]?vh\b", CSS + CARD_HEIGHT) == ["1vh"]
+    assert "sd-embedded" in HEAD
+
+
+def test_launch_disables_ssr_even_when_the_environment_enables_it(monkeypatch):
+    pytest.importorskip("gradio")
+    from spectrum.demo import launch
+
+    monkeypatch.setenv("GRADIO_SSR_MODE", "true")
+    seen: dict[str, object] = {}
+
+    class FakeApp:
+        def launch(self, **kwargs):
+            seen.update(kwargs)
+
+    launch(FakeApp(), server_port=7861)
+    assert seen["ssr_mode"] is False
+    assert seen["server_port"] == 7861
