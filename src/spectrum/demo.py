@@ -266,6 +266,9 @@ def ac_figure(result: dict[str, Any]):
 CSS = """
 .gradio-container { max-width: none !important; margin: 0 !important; padding: 0 !important; }
 footer { display: none !important; }
+/* The pages link to each other themselves; gr.Navbar(visible=False) doesn't hide Gradio's page
+   navbar in 6.32, so it is hidden here. */
+.nav-holder { display: none !important; }
 html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 #sd-main { gap: 0 !important; }
@@ -423,7 +426,6 @@ def default_scorer_path(figures_dir: Path) -> Path:
 
 def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any = None):
     import gradio as gr
-    from gradio.components.navbar import Navbar
 
     refs = load_references(figures_dir)
     scorer = load_scorer(scorer_path or default_scorer_path(figures_dir))
@@ -446,8 +448,6 @@ def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any 
         for k in ("test_auc", "xtest_auc")
     ]
     with gr.Blocks(title="Spectrum Detection") as app:
-        # The pages link to each other themselves, so Gradio's page navbar stays hidden.
-        Navbar(visible=False)
         gr.HTML(landing_html(*ranges), padding=False, elem_id="sd-landing")
     with app.route("Demo", f"/{DEMO_PATH}"), gr.Column(elem_id="sd-main"):
         with gr.Column(elem_id=DEMO_ANCHOR):
