@@ -4,7 +4,17 @@ Low-resolution deepfake face detection with **multi-scale DCT frequency features
 
 Faces shared online are downsampled and recompressed, which destroys many of the pixel-level traces detectors rely on. This project asks whether cheap, interpretable DCT statistics still carry real-vs-fake signal at 32–128 px, and whether they add anything to frozen CLIP / ImageNet ViT features. The value is the evaluation: one shared pipeline, leakage-safe splits, an ablation over feature sets × classifier heads × 12 conditions, a cross-dataset test, and honest uncertainty (cluster-bootstrap CIs over 3 seeds).
 
-> **Status (2026-12-09):** data pipeline, DCT branch and ViT feature code are done and tested; the full ViT extraction is running; classifiers/evaluation (phase 04) haven't run yet, so there are **no detection results yet**. See [`REPORT.md`](REPORT.md) for the current draft.
+> **Status (2026-12-10):** pipeline, features and the full evaluation are done; results and their analysis are in [`REPORT.md`](REPORT.md). The demo is being upgraded to the evaluated models.
+
+## Results in brief
+
+Full numbers, figures, controls and caveats: [`REPORT.md`](REPORT.md) section 6 (every number there is checked against `results/` by `spectrum report check`).
+
+- **In distribution, frozen CLIP is a strong detector:** held-out test AUC 0.851–0.979 across the 12 conditions, ahead of ImageNet ViT (0.824–0.916) and the DCT features alone (0.727–0.798).
+- **Resolution matters more than JPEG quality:** at 128 px CLIP stays at 0.961–0.979 down to q50; at 32 px it falls to 0.851–0.860 at q50.
+- **DCT adds almost nothing to CLIP:** fusing them gains 0.0009–0.0032 AUC where the pre-registered rule detects a gain (logistic regression only), and nothing with an MLP head. No fusion claim survives a two-sided family-wise correction.
+- **Cross-dataset generalisation is poor:** on FFHQ/StyleGAN every model falls to 0.514–0.699 AUC, and at the threshold chosen on validation most real FFHQ faces are classified as fake. The models learned the training dataset's characteristics, framing included.
+- **Controls:** the shuffled-label control averages ≈ 0.5 in every condition but failed its pre-registered per-fit bound once (one fit of 120 at 0.6042); the evidence points to chance, not leakage.
 
 ## Pipeline
 
@@ -19,7 +29,7 @@ data/raw (Kaggle) ─► data build ─► manifest.parquet ─► data degrade 
                   frozen ViT-B/16, 768-d pre-logits CLS               442-d multi-scale DCT
                             └──────────────► features validate ◄───────────────┘
                                                     ▼
-                                   eval (phase 04) ─► report ─► demo
+                eval run · eval controls · eval deltas ─► report plots / check ─► demo
 ```
 
 **Conditions:** resolution r ∈ {32, 64, 128} × JPEG quality q ∈ {none, 90, 75, 50} = 12, e.g. `r64_q75`. Resize first (Pillow BOX, exact block means from the 256 px sources), then JPEG (libjpeg-turbo 3.2.0, 4:2:0 baseline), then decode. `none` means no *additional* compression; the sources are already JPEG.
@@ -75,7 +85,12 @@ uv run spectrum features dct             # 442-d DCT features, all conditions (~
 uv run spectrum features vit --model clip       # 768-d CLIP features (~2 h on an M-series GPU)
 uv run spectrum features vit --model imagenet
 uv run spectrum features validate dct    # likewise clip / imagenet
-uv run spectrum report dct               # real-vs-fake DCT figures → results/figures/
+uv run spectrum eval run                 # 576 metric rows + run folder → results/ (~1 h; cached reruns ~2 min)
+uv run spectrum eval controls            # label-shuffle control + lap_mean shortcut baseline
+uv run spectrum eval deltas              # paired ΔAUC of dct+clip over each single branch
+uv run spectrum report plots             # every report figure (+ CSVs) and the claims table → results/figures/
+uv run spectrum report check             # verify REPORT.md section 6-7 numbers against results/
+uv run spectrum report dct               # only the real-vs-fake DCT figures
 uv run spectrum demo run                 # Gradio demo on http://127.0.0.1:7860
 ```
 
@@ -99,10 +114,15 @@ src/spectrum/
   data/                     download, dedup (md5 + pHash), split, ingest/build, balance, manifest, degrade
   features/                 store (contract + validation), extract (shared resumable loop),
                             vit.py + registry.py, dct/ (block.py, radial.py, extract.py)
-  viz/dct.py                real-vs-fake DCT figures (+ CSV table views)
+  eval/                     metrics (weighted AUC/EER/acc), bootstrap (cluster CIs, paired ΔAUC),
+                            heads (LR/MLP), run (cached scoring + run folder), controls, deltas
+  viz/                      style.py (palette), dct.py (DCT figures), results.py (result figures,
+                            claims table)
+  report_check.py           traces REPORT.md numbers to results/
   demo.py                   Gradio demo logic
 demo/app.py                 demo entry point
-results/figures/            committed figures and their CSVs
+results/                    metrics / deltas / controls parquet, runs/ (config, commit, per-fit log),
+                            figures/ (committed figures and their CSVs)
 tests/unit, tests/integration
 data/                       (gitignored) raw/, processed/, features/
 ```
@@ -124,8 +144,8 @@ CI (GitHub Actions) runs lint, type check and the fast suite on ubuntu and windo
 |---|---|---|
 | 01 | Foundation, tooling, CI, shared image ops | done |
 | 02 | Data pipeline: manifest + 12 condition arrays | done |
-| 03 | Feature store + CLIP/ImageNet ViT features | extraction running |
+| 03 | Feature store + CLIP/ImageNet ViT features | done |
 | 05 | DCT branch integration | done |
-| 04 | Evaluation: 4 feature sets × {LR, MLP} × 12 conditions, 3 seeds, bootstrap CIs, paired ΔAUC | next |
-| 06 | Report | draft ([`REPORT.md`](REPORT.md)) |
-| 07 | Demo + Hugging Face Spaces deploy | DCT preview with a preliminary DCT score |
+| 04 | Evaluation: 4 feature sets × {LR, MLP} × 12 conditions, 3 seeds, bootstrap CIs, paired ΔAUC | done |
+| 06 | Report | done ([`REPORT.md`](REPORT.md)) |
+| 07 | Demo + Hugging Face Spaces deploy | next (DCT preview live) |
