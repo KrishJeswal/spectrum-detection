@@ -1,10 +1,12 @@
 # Spectrum-Detection
 
+**[Live demo on Hugging Face Spaces](https://huggingface.co/spaces/Krishj210/spectrum-detection)** · [Project summary](SUMMARY.md) · [Full report](REPORT.md)
+
 Low-resolution deepfake face detection with **multi-scale DCT frequency features** and **frozen Vision Transformer features**, evaluated across controlled resolution × JPEG-quality degradations.
 
 Faces shared online are downsampled and recompressed, which destroys many of the pixel-level traces detectors rely on. This project asks whether cheap, interpretable DCT statistics still carry real-vs-fake signal at 32–128 px, and whether they add anything to frozen CLIP / ImageNet ViT features. The value is the evaluation: one shared pipeline, leakage-safe splits, an ablation over feature sets × classifier heads × 12 conditions, a cross-dataset test, and honest uncertainty (cluster-bootstrap CIs over 3 seeds).
 
-> **Status (2026-12-10):** pipeline, features and the full evaluation are done; results and their analysis are in [`REPORT.md`](REPORT.md). The demo scores faces with the evaluated DCT + CLIP model; the Hugging Face Space is not deployed yet.
+> **Status (2026-12-10):** complete. The results and their analysis are in [`REPORT.md`](REPORT.md), and the [live demo](https://huggingface.co/spaces/Krishj210/spectrum-detection) scores faces with the evaluated DCT + CLIP model.
 
 ## Results in brief
 
@@ -93,18 +95,23 @@ uv run spectrum report check             # verify REPORT.md section 6-7 numbers 
 uv run spectrum report dct               # only the real-vs-fake DCT figures
 uv run spectrum demo export              # the demo's classifiers → results/demo/fusion_scorer.json
 uv run --group demo spectrum demo run    # landing page on http://127.0.0.1:7860, demo at /demo
+uv run spectrum demo space                # self-contained Hugging Face Space → dist/space/
 ```
 
 Every stage is resumable: complete, valid outputs are skipped. Writes are atomic. An output built from a different manifest or different source pixels is refused until rerun with `--force`. All settings live in `configs/default.yaml`, or pass `-c path.yaml`.
 
 ## Demo
 
-`uv run --group demo spectrum demo run` (or `python demo/app.py`) serves a landing page at `/` and the demo on its own page at `/demo`. Upload a photo cropped to one face and choose a resolution and JPEG quality. You get:
+Try it at **[huggingface.co/spaces/Krishj210/spectrum-detection](https://huggingface.co/spaces/Krishj210/spectrum-detection)**. It runs on the free ZeroGPU tier, so it may take a moment to wake and has a daily quota per visitor.
+
+To run it locally, `uv run --group demo spectrum demo run` (or `python demo/app.py`) serves a landing page at `/` and the demo on its own page at `/demo`. Upload a photo cropped to one face and choose a resolution and JPEG quality. You get:
 - the face exactly as the classifier for that setting receives it;
-- a **fake probability** from that condition's **DCT + CLIP logistic regression**, the phase 04 model (test AUC 0.86–0.97, cross-dataset 0.56–0.67);
+- a **fake probability** from that condition's **DCT + CLIP logistic regression**, the evaluated model (test AUC 0.86–0.97, cross-dataset 0.56–0.67);
 - the face's radial DCT spectrum and 8×8 AC map against the real/fake training averages.
 
-Read the score with the report's caveat: on a different dataset most real faces were scored fake, so a high score on your own photo means little. The classifiers are plain JSON (`results/demo/fusion_scorer.json`, rebuilt with `uv run spectrum demo export`, ~1 min). The first analysis downloads the CLIP ViT-B/16 weights; the demo runs on CPU and doesn't need the datasets.
+Read the score with the report's caveat: on a different dataset most real faces were scored fake, so a high score on your own photo means little. The classifiers are plain JSON (`results/demo/fusion_scorer.json`, rebuilt with `uv run spectrum demo export`, ~1 min). The first analysis downloads the CLIP ViT-B/16 weights; the local demo runs on CPU and doesn't need the datasets.
+
+`uv run spectrum demo space` assembles the self-contained Hugging Face Space in `dist/space/`.
 
 ## Repository layout
 
@@ -125,6 +132,7 @@ src/spectrum/
   report_check.py           traces REPORT.md numbers to results/
   scorer.py                 demo classifiers (DCT preview scorer, dct+clip export)
   demo.py  landing.py       Gradio demo and its landing page
+  space.py                  assembles the Hugging Face Space
 demo/app.py                 demo entry point
 results/                    metrics / deltas / controls parquet, runs/ (config, commit, per-fit log),
                             figures/ (committed figures and their CSVs)
@@ -153,4 +161,4 @@ CI (GitHub Actions) runs lint, type check and the fast suite on ubuntu and windo
 | 05 | DCT branch integration | done |
 | 04 | Evaluation: 4 feature sets × {LR, MLP} × 12 conditions, 3 seeds, bootstrap CIs, paired ΔAUC | done |
 | 06 | Report | done ([`REPORT.md`](REPORT.md)) |
-| 07 | Demo + Hugging Face Spaces deploy | in progress (local demo done) |
+| 07 | Demo + Hugging Face Spaces deploy | done ([live](https://huggingface.co/spaces/Krishj210/spectrum-detection)) |
