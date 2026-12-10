@@ -276,3 +276,21 @@ def test_explicit_duplicate_still_rejected_alongside_merge(tmp_path):
     lines = ["  <<: {n_val: 1}", *DATA_LINES, "  seed: 3"]
     with pytest.raises(ConfigError, match="duplicate key 'seed'"):
         load_config(_with_data_block(tmp_path, lines))
+
+
+@pytest.mark.parametrize(
+    ("resolution", "quality"), [(0, None), (-32, 75), (64, 0), (64, 101), (64.0, 75), (64, True)]
+)
+def test_condition_rejects_impossible_values(resolution, quality):
+    from spectrum.config import Condition
+
+    with pytest.raises(ValueError, match=r"resolution|JPEG quality"):
+        Condition(resolution, quality)
+
+
+def test_condition_accepts_the_grid_edges():
+    from spectrum.config import Condition
+
+    assert Condition(1, 1).id == "r1_q1"
+    assert Condition(256, 100).id == "r256_q100"
+    assert Condition(32, None).id == "r32_qnone"

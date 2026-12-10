@@ -4,15 +4,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from spectrum.config import Condition
 from spectrum.features.dct import DEFAULT_PARAMS, dct_features
 from spectrum.imageops import degrade, to_square_source
-from spectrum.scorer import load_scorer, predict_proba
+from spectrum.landing import DEMO_ANCHOR, landing_html
+from spectrum.scorer import FUSION_FEATURES, load_scorer, predict_proba
 from spectrum.viz.style import TIMES
 
 SOURCE_SIZE = 256
+CARD_HEIGHT = "46vh"
 RESOLUTIONS = (32, 64, 128)
 QUALITIES = ("none", "90", "75", "50")
 # Neutral palette on a forced black page; series differ by shade and line style.
@@ -48,13 +50,45 @@ def load_references(figures_dir: Path) -> dict[str, dict[str, np.ndarray]]:
     return refs
 
 
+def prepare_upload(image: Image.Image) -> Image.Image:
+    """Undo EXIF rotation (phone photos) and flatten transparency onto white, so the pipeline's
+    RGB conversion doesn't turn transparent pixels black."""
+    image = ImageOps.exif_transpose(image)
+    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        flat = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        image = Image.alpha_composite(flat, rgba)
+    return image.convert("RGB")
+
+
+class ClipEmbedder:
+    """CLIP ViT-B/16 pre-logits embedding of a degraded face, exactly as `features vit` computes
+    it (to_vit_input, then the model's own normalisation). Loads the weights on first use."""
+
+    def __init__(self, device: str = "cpu", pretrained: bool = True) -> None:
+        self.device, self.pretrained = device, pretrained
+        self._model: Any = None
+
+    def __call__(self, degraded: np.ndarray) -> np.ndarray:
+        from spectrum.features.vit import embed, load_model
+        from spectrum.imageops import to_vit_input
+
+        if self._model is None:
+            self._model = load_model("clip", self.device, pretrained=self.pretrained)
+        model, mean, std, _ = self._model
+        return embed(model, to_vit_input(degraded)[None], mean, std, self.device)[0]
+
+
 def analyse(
     image: Image.Image,
     cond: Condition,
     refs: dict[str, dict[str, np.ndarray]],
     scorer: dict[str, Any] | None = None,
+    embedder: Any = None,
 ) -> dict[str, Any]:
-    square = to_square_source(image, SOURCE_SIZE)
+    """The demo's prediction: degrade the face to `cond`, compute its DCT features (and CLIP
+    features for the fusion scorer), and score it with that condition's classifier."""
+    square = to_square_source(prepare_upload(image), SOURCE_SIZE)
     if square.width < cond.resolution:
         raise ValueError(
             f"the face crop is {square.width}px; {cond.id} needs at least "
@@ -77,8 +111,14 @@ def analyse(
     }
     entry = (scorer or {}).get("conditions", {}).get(cond.id)
     if entry is not None:
-        score = predict_proba(entry, feats)
+        x = feats
+        if scorer is not None and scorer.get("features") == FUSION_FEATURES:
+            if embedder is None:
+                raise ValueError("the dct+clip scorer needs CLIP features; pass an embedder")
+            x = np.concatenate([feats, np.asarray(embedder(degraded), dtype=np.float64)])
+        score = predict_proba(entry, x)
         result.update(
+            model=(scorer or {}).get("model"),
             score=score,
             verdict="fake" if score >= entry["threshold"] else "real",
             threshold=entry["threshold"],
@@ -93,15 +133,23 @@ def score_card(result: dict[str, Any]) -> str:
     if result["score"] is None:
         return (
             '<div class="sd-card"><div class="sd-label">Fake probability</div>'
-            '<div class="sd-empty">No score: the DCT scorer file is missing '
-            "(run <code>spectrum demo train-dct</code>).</div></div>"
+            '<div class="sd-empty">No score: the classifier file is missing '
+            "(run <code>spectrum demo export</code>).</div></div>"
         )
     pct = round(result["score"] * 100)
     verdict = "Leans fake" if result["verdict"] == "fake" else "Leans real"
     xtest = result.get("xtest_auc")
-    meta = f"DCT-only logistic regression \u00b7 {cond} \u00b7 test AUC {result['test_auc']:.2f}"
+    fusion = result.get("model") == "dct+clip-logistic-regression"
+    name = "DCT + CLIP logistic regression" if fusion else "DCT-only logistic regression"
+    meta = f"{name} \u00b7 {cond} \u00b7 test AUC {result['test_auc']:.2f}"
     if xtest is not None:
         meta += f" \u00b7 cross-dataset AUC {xtest:.2f}"
+    note = (
+        "Reliable on faces like the training data. On another dataset most real faces "
+        "were scored fake, so treat a high score on your own photo with caution."
+        if fusion
+        else "Preliminary: one seed, no confidence intervals, DCT features only."
+    )
     return f"""
 <div class="sd-card">
   <div class="sd-label">Fake probability</div>
@@ -113,8 +161,7 @@ def score_card(result: dict[str, Any]) -> str:
   </div>
   <div class="sd-scale"><span>Real</span><span>Fake</span></div>
   <div class="sd-meta">{meta}</div>
-  <div class="sd-note">Preliminary: one seed, no confidence intervals, DCT features only.
-  The full evaluation (ViT, fusion, 3 seeds, bootstrap CIs) comes later.</div>
+  <div class="sd-note">{note}</div>
 </div>"""
 
 
@@ -132,7 +179,7 @@ def preview_image(image: Image.Image | None, resolution: str, quality: str) -> I
     if image is None:
         return None
     cond = _condition(resolution, quality)
-    square = to_square_source(image, SOURCE_SIZE)
+    square = to_square_source(prepare_upload(image), SOURCE_SIZE)
     if square.width < cond.resolution:
         return None
     small = degrade(square, cond)
@@ -207,18 +254,76 @@ def ac_figure(result: dict[str, Any]):
 
 
 CSS = """
-.gradio-container { max-width: 880px !important; margin: 0 auto !important;
-  padding-top: 0 !important; padding-bottom: 72px !important; }
-#sd-hero { min-height: 100vh; justify-content: center; gap: 28px !important; }
+.gradio-container { max-width: none !important; margin: 0 !important; padding: 0 !important; }
 footer { display: none !important; }
-#sd-main { gap: 28px !important; }
-#sd-header { text-align: center; }
-#sd-header { padding: 2vh 0 1vh; }
-#sd-header h1 { font-size: 2.3rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 10px; }
-#sd-header p { margin: 0; color: var(--body-text-color-subdued); font-size: 1.05rem; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+#sd-main { gap: 0 !important; }
+#sd-landing, #sd-landing > div { padding: 0 !important; margin: 0 !important; }
+.sd-sec { min-height: 100vh; box-sizing: border-box; max-width: 1040px; margin: 0 auto;
+  padding: 12vh 24px; display: flex; flex-direction: column; justify-content: center; }
+.sd-sec + .sd-sec { border-top: 1px solid #1a1a1a; }
+.sd-landing h1 { font-size: clamp(2.6rem, 7vw, 5.2rem); font-weight: 600; line-height: 1;
+  letter-spacing: -0.045em; margin: 0 0 22px; color: #fafafa; }
+.sd-landing h2 { font-size: clamp(1.9rem, 4vw, 2.9rem); font-weight: 600; line-height: 1.08;
+  letter-spacing: -0.03em; margin: 0 0 40px; color: #fafafa; }
+.sd-landing h3 { font-size: 1.05rem; font-weight: 600; margin: 0 0 6px; color: #fafafa; }
+.sd-landing p { margin: 0; color: #a3a3a3; font-size: 1.02rem; line-height: 1.6; max-width: 62ch; }
+.sd-landing .sd-lede { font-size: clamp(1.05rem, 1.8vw, 1.3rem); color: #d4d4d4; max-width: 34ch; }
+.sd-eyebrow, .sd-tag, .sd-step-n, .sd-cap, .sd-small, .sd-mosaic figcaption {
+  font-family: var(--font-mono); }
+.sd-landing .sd-eyebrow { font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase;
+  color: #737373; margin-bottom: 18px; }
+.sd-hero-sec { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center;
+  gap: clamp(32px, 6vw, 88px); }
+.sd-mosaic { margin: 0; }
+.sd-mosaic img { width: 100%; max-width: 440px; aspect-ratio: 1; image-rendering: pixelated;
+  display: block; border-radius: 4px; }
+.sd-mosaic figcaption { margin-top: 14px; font-size: 0.75rem; line-height: 1.5; color: #737373;
+  max-width: 440px; }
+.sd-link { display: inline-block; margin-top: 36px; color: #e5e5e5 !important;
+  text-decoration: none; border-bottom: 1px solid #525252; padding-bottom: 3px; }
+.sd-link:hover { border-color: #fafafa; }
+.sd-cols { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 5vw, 72px); }
+.sd-cols > div { border-top: 1px solid #262626; padding-top: 22px; }
+.sd-landing .sd-tag { color: #fafafa; font-size: 0.85rem; margin-bottom: 12px; }
+.sd-tag span { color: #737373; margin-left: 10px; }
+.sd-landing .sd-foot { margin-top: 48px; color: #d4d4d4; }
+.sd-steps { list-style: none; margin: 0; padding: 0; display: grid;
+  grid-template-columns: repeat(4, 1fr); gap: 28px; }
+.sd-steps li { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
+.sd-step-n { font-size: 0.8rem; color: #737373; border: 1px solid #333; border-radius: 999px;
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; }
+.sd-landing .sd-steps p { font-size: 0.95rem; }
+.sd-results { display: flex; gap: 56px; margin-top: 64px; flex-wrap: wrap; }
+.sd-results > div { display: flex; flex-direction: column; gap: 6px; }
+.sd-num { font-size: 1.9rem; font-weight: 600; letter-spacing: -0.02em; color: #fafafa;
+  font-variant-numeric: tabular-nums; }
+.sd-cap { font-size: 0.75rem; color: #737373; max-width: 30ch; }
+.sd-cta-sec { align-items: flex-start; }
+.sd-button { margin-top: 36px; display: inline-block; background: #fafafa; color: #000 !important;
+  text-decoration: none; font-weight: 600; padding: 14px 26px; border-radius: 999px; }
+.sd-button:hover { background: #d4d4d4; }
+.sd-landing .sd-small { margin-top: 18px; font-size: 0.75rem; color: #737373; }
+.sd-link:focus-visible, .sd-button:focus-visible { outline: 2px solid #fafafa;
+  outline-offset: 4px; }
+#sd-demo { max-width: 920px; margin: 0 auto; padding: 12vh 24px 72px; min-height: 100vh;
+  box-sizing: border-box; gap: 24px !important; border-top: 1px solid #1a1a1a; }
+#sd-demo .html-container { padding: 0 !important; }
+#sd-header h2 { font-size: 2rem; font-weight: 600; letter-spacing: -0.03em; margin: 0 0 10px; }
+#sd-header p { margin: 0; color: var(--body-text-color-subdued); font-size: 1rem; }
+#sd-pair { gap: 16px !important; }
+#sd-pair > * { flex: 1 1 260px !important; }
 #sd-settings label span { font-size: 1rem; }
 #sd-settings .wrap label { padding: 9px 14px !important; }
 #sd-settings .wrap { flex-wrap: nowrap !important; }
+@media (max-width: 760px) {
+  .sd-hero-sec, .sd-cols { grid-template-columns: 1fr; }
+  .sd-steps { grid-template-columns: 1fr 1fr; }
+  .sd-sec { padding: 10vh 16px; }
+  #sd-demo { padding: 10vh 16px 56px; }
+  #sd-settings .wrap { flex-wrap: wrap !important; }
+}
 .sd-section { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em;
   color: var(--body-text-color-subdued); margin: 0 0 -16px 2px; }
 #sd-score, #sd-score > div { padding: 0 !important; margin: 0 !important; }
@@ -242,7 +347,7 @@ footer { display: none !important; }
 
 
 def _theme():
-    from gradio.themes import Base
+    from gradio.themes import Base, GoogleFont
 
     neutral = {
         "body_background_fill": BG,
@@ -277,9 +382,13 @@ def _theme():
         "panel_border_color": LINE,
     }
     # Same values for light and dark mode, so the page is black regardless of the OS setting.
-    return Base(primary_hue="neutral", neutral_hue="neutral", radius_size="lg").set(
-        **neutral, **{f"{k}_dark": v for k, v in neutral.items()}
-    )
+    return Base(
+        primary_hue="neutral",
+        neutral_hue="neutral",
+        radius_size="lg",
+        font=[GoogleFont("Geist"), "ui-sans-serif", "system-ui", "sans-serif"],
+        font_mono=[GoogleFont("Geist Mono"), "ui-monospace", "monospace"],
+    ).set(**neutral, **{f"{k}_dark": v for k, v in neutral.items()})
 
 
 def launch(app, **kwargs: Any) -> None:
@@ -287,41 +396,68 @@ def launch(app, **kwargs: Any) -> None:
     app.launch(theme=_theme(), css=CSS, **kwargs)
 
 
-def build_app(figures_dir: Path, scorer_path: Path | None = None):
+def default_scorer_path(figures_dir: Path) -> Path:
+    demo = figures_dir.parent / "demo"
+    fusion = demo / "fusion_scorer.json"
+    return fusion if fusion.exists() else demo / "dct_scorer.json"
+
+
+def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any = None):
     import gradio as gr
 
     refs = load_references(figures_dir)
-    scorer = load_scorer(scorer_path or figures_dir.parent / "demo" / "dct_scorer.json")
+    scorer = load_scorer(scorer_path or default_scorer_path(figures_dir))
+    embedder = embedder or ClipEmbedder()
 
     def run(image: Image.Image | None, resolution: str, quality: str):
         if image is None:
             raise gr.Error("Choose an image first.")
         try:
-            result = analyse(image, _condition(resolution, quality), refs, scorer)
+            result = analyse(image, _condition(resolution, quality), refs, scorer, embedder)
         except ValueError as e:
             raise gr.Error(str(e)) from None
+        except OSError as e:
+            raise gr.Error(f"Couldn't load the CLIP weights: {e}") from None
         return score_card(result), radial_figure(result), ac_figure(result)
 
-    with gr.Blocks(title="Spectrum \u00b7 deepfake check") as app, gr.Column(elem_id="sd-main"):
-        with gr.Column(elem_id="sd-hero"):
+    entries = list((scorer or {}).get("conditions", {}).values())
+    ranges = [
+        (min(e[k] for e in entries), max(e[k] for e in entries)) if entries else None
+        for k in ("test_auc", "xtest_auc")
+    ]
+    with gr.Blocks(title="Spectrum Detection") as app, gr.Column(elem_id="sd-main"):
+        gr.HTML(landing_html(*ranges), padding=False, elem_id="sd-landing")
+        with gr.Column(elem_id=DEMO_ANCHOR):
             gr.HTML(
-                '<div id="sd-header"><h1>Low-resolution deepfake check</h1>'
-                "<p>How a face looks to multi-scale DCT frequency features after downsampling "
-                "and JPEG compression.</p></div>"
+                '<div id="sd-header"><h2>Check a face</h2>'
+                "<p>Upload a photo cropped to one face; a non-square upload is cropped to its "
+                "centre square. <em>What the model sees</em> is exactly what the classifier for "
+                "the chosen resolution and JPEG quality receives.</p></div>",
+                padding=False,
             )
-            image = gr.Image(
-                type="pil", label="Face", sources=["upload", "clipboard"], height="56vh"
-            )
+            with gr.Row(elem_id="sd-pair", equal_height=True):
+                image = gr.Image(
+                    type="pil",
+                    label="Face",
+                    sources=["upload", "clipboard"],
+                    height=CARD_HEIGHT,
+                    min_width=260,
+                )
+                degraded = gr.Image(
+                    label="What the model sees",
+                    height=CARD_HEIGHT,
+                    interactive=False,
+                    min_width=260,
+                )
             with gr.Row(elem_id="sd-settings"):
                 resolution = gr.Radio(
                     [str(r) for r in RESOLUTIONS], value="64", label="Resolution (px)"
                 )
                 quality = gr.Radio(list(QUALITIES), value="75", label="JPEG quality")
-        degraded = gr.Image(label="What the model sees", height=280, interactive=False)
-        button = gr.Button("Analyse", variant="primary", size="lg")
-        card = gr.HTML(EMPTY_CARD, padding=False, elem_id="sd-score")
-        radial = gr.Plot(label="Radial DCT spectrum", show_label=False)
-        ac = gr.Plot(label=f"8{TIMES}8 DCT coefficients", show_label=False)
+            button = gr.Button("Analyse", variant="primary", size="lg")
+            card = gr.HTML(EMPTY_CARD, padding=False, elem_id="sd-score")
+            radial = gr.Plot(label="Radial DCT spectrum", show_label=False)
+            ac = gr.Plot(label=f"8{TIMES}8 DCT coefficients", show_label=False)
         for trigger in (image.change, resolution.change, quality.change):
             trigger(preview_image, [image, resolution, quality], degraded)
         button.click(run, [image, resolution, quality], [card, radial, ac])

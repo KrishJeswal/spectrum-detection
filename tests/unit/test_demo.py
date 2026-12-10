@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import numpy as np
@@ -164,3 +165,98 @@ def test_preview_without_image_or_too_small_is_empty():
 
     assert preview_image(None, "64", "75") is None
     assert preview_image(face(8, size=90), "128", "none") is None
+
+
+FUSION = Path(__file__).resolve().parents[2] / "results" / "demo" / "fusion_scorer.json"
+
+
+class StubEmbedder:
+    def __init__(self):
+        self.seen: list[tuple[int, ...]] = []
+
+    def __call__(self, degraded):
+        self.seen.append(np.asarray(degraded).shape)
+        return np.random.default_rng(int(np.asarray(degraded).sum()) % 2**32).normal(size=768)
+
+
+@pytest.fixture(scope="module")
+def fusion():
+    model = load_scorer(FUSION)
+    assert model is not None, "results/demo/fusion_scorer.json is committed"
+    return model
+
+
+def test_fusion_scorer_covers_every_condition(fusion):
+    assert fusion["features"] == "dct+clip"
+    assert len(fusion["conditions"]) == 12
+    for entry in fusion["conditions"].values():
+        assert len(entry["coef"]) == len(entry["mean"]) == len(entry["scale"]) == 442 + 768
+        assert 0.0 < entry["threshold"] < 1.0
+
+
+def test_predict_scores_dct_plus_clip_features_of_the_degraded_face(refs, fusion):
+    embedder = StubEmbedder()
+    out = analyse(face(7), Condition(64, 75), refs, fusion, embedder)
+    assert embedder.seen == [(64, 64, 3)]
+    assert 0.0 <= out["score"] <= 1.0
+    assert out["radial"].shape == (64,)
+    x = np.concatenate([out["features"], embedder(out["degraded"])])
+    assert out["score"] == pytest.approx(predict_proba(fusion["conditions"]["r64_q75"], x))
+    card = score_card(out)
+    assert "DCT + CLIP logistic regression" in card
+    assert "most real faces" in card
+
+
+def test_fusion_scorer_without_embedder_is_refused(refs, fusion):
+    with pytest.raises(ValueError, match="CLIP"):
+        analyse(face(7), Condition(64, 75), refs, fusion)
+
+
+def test_clip_embedder_matches_the_pipeline_input_contract():
+    from spectrum.demo import ClipEmbedder
+
+    emb = ClipEmbedder(pretrained=False)
+    small = np.asarray(face(3, 64).crop((0, 0, 64, 64)))
+    out = emb(small)
+    assert out.shape == (768,)
+    assert np.isfinite(out).all()
+    assert np.array_equal(emb(small), out)
+
+
+def test_default_scorer_prefers_the_evaluated_model(tmp_path):
+    from spectrum.demo import default_scorer_path
+
+    figures = tmp_path / "figures"
+    (tmp_path / "demo").mkdir()
+    assert default_scorer_path(figures).name == "dct_scorer.json"
+    (tmp_path / "demo" / "fusion_scorer.json").write_text("{}")
+    assert default_scorer_path(figures).name == "fusion_scorer.json"
+
+
+def test_app_has_landing_then_demo_with_equal_cards(refs):
+    pytest.importorskip("gradio")
+    from spectrum.demo import CARD_HEIGHT, build_app
+
+    app = build_app(FIGURES, FUSION, embedder=StubEmbedder())
+    import gradio as gr
+
+    cards = [b for b in app.blocks.values() if isinstance(b, gr.Image)]
+    assert {b.label for b in cards} == {"Face", "What the model sees"}
+    assert {b.height for b in cards} == {CARD_HEIGHT}
+    html = [b.value for b in app.blocks.values() if isinstance(b, gr.HTML)]
+    assert any("Spectrum Detection" in str(v) for v in html)
+
+
+def test_uploads_are_rotated_by_exif_and_flattened_onto_white():
+    from spectrum.demo import prepare_upload
+
+    rgba = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
+    flat = prepare_upload(rgba)
+    assert flat.mode == "RGB"
+    assert flat.getpixel((0, 0)) == (255, 255, 255)
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90 degrees clockwise to display
+    tall = Image.new("RGB", (40, 20))
+    buf = io.BytesIO()
+    tall.save(buf, format="JPEG", exif=exif)
+    assert prepare_upload(Image.open(io.BytesIO(buf.getvalue()))).size == (20, 40)

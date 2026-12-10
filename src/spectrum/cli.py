@@ -508,7 +508,7 @@ def demo_run(
     port: Annotated[int, typer.Option("--port", help="Local port.")] = 7860,
     share: Annotated[bool, typer.Option("--share", help="Create a public Gradio link.")] = False,
 ) -> None:
-    """Launch the Gradio demo (DCT preview) locally."""
+    """Launch the Gradio demo locally."""
     cfg: Config = ctx.obj
     try:
         import gradio  # noqa: F401

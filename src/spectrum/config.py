@@ -41,6 +41,15 @@ class Condition:
     resolution: int
     jpeg_quality: int | None
 
+    def __post_init__(self) -> None:
+        if isinstance(self.resolution, bool) or not isinstance(self.resolution, int):
+            raise ValueError(f"resolution must be an int, got {self.resolution!r}")
+        if self.resolution < 1:
+            raise ValueError(f"resolution must be at least 1, got {self.resolution}")
+        q = self.jpeg_quality
+        if q is not None and (isinstance(q, bool) or not isinstance(q, int) or not 1 <= q <= 100):
+            raise ValueError(f"JPEG quality must be 1..100 or none, got {q!r}")
+
     @property
     def id(self) -> str:
         q = "none" if self.jpeg_quality is None else str(self.jpeg_quality)
