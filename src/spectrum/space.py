@@ -38,7 +38,7 @@ sdk_version: {gradio}
 python_version: "3.12"
 app_file: app.py
 pinned: false
-short_description: Low-resolution deepfake face detection with DCT and ViT features
+short_description: Low-res deepfake face detection with DCT and ViT features
 ---
 
 Low-resolution deepfake face detection using multi-scale DCT and Vision Transformers.

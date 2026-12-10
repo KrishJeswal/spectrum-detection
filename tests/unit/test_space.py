@@ -35,6 +35,9 @@ def test_space_is_self_contained(tmp_path):
     assert "sdk_version: 6.32.0" in card
     assert "test AUC 0.86-0.97" in card
     assert "0.56-0.67 on a different dataset" in card
+    # Hugging Face rejects the upload when short_description exceeds 60 characters.
+    short = next(line for line in card.splitlines() if line.startswith("short_description:"))
+    assert len(short.split(":", 1)[1].strip()) <= 60
     lines = (out / "requirements.txt").read_text(encoding="utf-8").splitlines()
     assert lines[0] == CPU_INDEX
 
