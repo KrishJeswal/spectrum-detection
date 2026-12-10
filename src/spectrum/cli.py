@@ -368,6 +368,27 @@ def eval_deltas(ctx: typer.Context) -> None:
     typer.echo(f"{df.height} rows -> {cfg.paths.results / 'deltas.parquet'}")
 
 
+@report_app.command("plots")
+def report_plots(ctx: typer.Context) -> None:
+    """Every report figure: results figures from results/*.parquet, then the DCT figures."""
+    from spectrum.features.store import FeatureError
+    from spectrum.viz.dct import dct_figures
+    from spectrum.viz.results import ResultsError, load_results, results_figures
+
+    cfg: Config = ctx.obj
+    out = cfg.paths.results / "figures"
+    try:
+        paths = results_figures(*load_results(cfg.paths.results), out)
+        paths += dct_figures(
+            cfg.paths.features, cfg.paths.processed / "images", _manifest(cfg), cfg.conditions, out
+        )
+    except (ResultsError, FeatureError, ValueError, OSError) as e:
+        typer.echo(f"report plots failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for path in paths:
+        typer.echo(str(path))
+
+
 @report_app.command("dct")
 def report_dct(
     ctx: typer.Context,

@@ -10,7 +10,7 @@ from spectrum.config import Condition
 from spectrum.features.dct import DEFAULT_PARAMS, dct_features
 from spectrum.imageops import degrade, to_square_source
 from spectrum.scorer import load_scorer, predict_proba
-from spectrum.viz.dct import TIMES
+from spectrum.viz.style import TIMES
 
 SOURCE_SIZE = 256
 RESOLUTIONS = (32, 64, 128)

@@ -1,4 +1,3 @@
-import csv
 import json
 from collections.abc import Sequence
 from dataclasses import fields
@@ -10,12 +9,20 @@ import polars as pl
 from spectrum.config import Condition
 from spectrum.features.dct import DEFAULT_PARAMS, DCTParams
 from spectrum.features.store import feature_sidecar, load_features
-
-REAL, FAKE = "#257de0", "#f47230"
-TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
-SEQ_BLUE = ["#cce3fd", "#84b9f3", "#338ced", "#2370cd", "#0e3d7e"]
-DIVERGING = ["#1757ac", "#84b9f3", "#efefef", "#f4a3a3", "#ec4647"]
-MINUS, TIMES, PLUSMINUS = "−", "×", "±"  # noqa: RUF001
+from spectrum.viz.style import (
+    DIVERGING,
+    FAKE,
+    MINUS,
+    MUTED,
+    PLUSMINUS,
+    REAL,
+    SEQ_BLUE,
+    TEXT,
+    TIMES,
+    save_figure,
+    style_axes,
+    write_csv,
+)
 
 
 def _block_width(params: DCTParams) -> int:
@@ -53,30 +60,6 @@ def sidecar_params(features_dir: Path, cond: Condition) -> DCTParams:
     meta = json.loads(feature_sidecar(features_dir, "dct", cond).read_text(encoding="utf-8"))
     stored = meta["extractor"]["params"]
     return DCTParams(**{f.name: stored[f.name] for f in fields(DCTParams)})
-
-
-def style_axes(ax) -> None:
-    ax.tick_params(colors=MUTED, labelsize=8)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID)
-    ax.grid(color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
-
-
-def _write_csv(path: Path, header: list[str], rows: list[list[object]]) -> None:
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(header)
-        w.writerows(rows)
-
-
-def _save(fig, path: Path) -> None:
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-
-    FigureCanvasAgg(fig)
-    fig.savefig(path, dpi=150, facecolor="white")
 
 
 def dct_figures(
@@ -142,10 +125,10 @@ def dct_figures(
         )
         fig.tight_layout()
         png = out_dir / f"dct_radial_r{r}.png"
-        _save(fig, png)
+        save_figure(fig, png)
         csv_path = png.with_suffix(".csv")
         header = ["condition", "bin", "real_mean", "real_sd", "fake_mean", "fake_sd"]
-        _write_csv(csv_path, [*header, "fake_minus_real"], radial_rows)
+        write_csv(csv_path, [*header, "fake_minus_real"], radial_rows)
         written += [png, csv_path]
 
         grids = {c.id: ac_grid(data[c.id], labels, 0, params[c.id]) for c in conds}
@@ -189,8 +172,8 @@ def dct_figures(
         )
         fig.tight_layout()
         png = out_dir / f"dct_ac_r{r}.png"
-        _save(fig, png)
+        save_figure(fig, png)
         csv_path = png.with_suffix(".csv")
-        _write_csv(csv_path, ["condition", "u", "v", "real", "fake", "fake_minus_real"], ac_rows)
+        write_csv(csv_path, ["condition", "u", "v", "real", "fake", "fake_minus_real"], ac_rows)
         written += [png, csv_path]
     return written
