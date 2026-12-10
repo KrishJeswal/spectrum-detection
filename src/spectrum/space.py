@@ -7,23 +7,55 @@ from pathlib import Path
 
 from spectrum.demo import RESOLUTIONS
 
-# The lock resolves Linux torch/torchvision to their +cpu builds, which live on this index
-# (PyPI stays the main index for everything else).
-CPU_INDEX = "--extra-index-url https://download.pytorch.org/whl/cpu"
 MARKER = ".spectrum-space"
+# Free Gradio Spaces run on ZeroGPU, which only accepts some torch versions (2.13.0 is the newest
+# it allows). These replace the lock's torch/torchvision pins in the Space only; the project
+# itself stays on the lock (D-047).
+ZEROGPU_PINS = ("torch==2.13.0", "torchvision==0.28.0")
+# The Space builder installs requirements.txt in one pip call with its own pins
+# (`spaces==<its version>`, `gradio[oauth,mcp]==<sdk_version>`, ...). `spaces` is the builder's,
+# and gradio's `mcp` extra caps pydantic below the lock's version, so the Space leaves these
+# unpinned. Every other dependency is the lock's.
+BUILDER_OWNED = ("spaces", "pydantic", "pydantic-core")
 APP = """import sys
 import threading
 from pathlib import Path
 
+# `spaces` must be imported before torch so it can patch CUDA on ZeroGPU.
+try:
+    import spaces
+except ModuleNotFoundError:
+    spaces = None
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
+import torch  # noqa: E402
+
 from spectrum.demo import ClipEmbedder, build_app, launch  # noqa: E402
 
-embedder = ClipEmbedder()
-# Download the CLIP weights while the page loads, not inside the first visitor's request.
-threading.Thread(target=embedder.warm, daemon=True).start()
-app = build_app(ROOT / "results" / "figures", embedder=embedder)
+ON_ZEROGPU = spaces is not None and spaces.config.Config.zero_gpu
+# Full float32 on the GPU (no TF32), so CLIP features stay as close as possible to the
+# evaluated CPU/MPS ones.
+torch.backends.cuda.matmul.allow_tf32 = False
+torch.backends.cudnn.allow_tf32 = False
+
+clip = ClipEmbedder(device="cuda" if ON_ZEROGPU else "cpu")
+
+
+def embed(degraded):
+    return clip(degraded)
+
+
+if ON_ZEROGPU:
+    # ZeroGPU wants the model on "cuda" at startup and attaches a GPU only inside GPU calls.
+    clip.warm()
+    embed = spaces.GPU(duration=30)(embed)
+else:
+    # Download the CLIP weights while the page loads, not inside the first visitor's request.
+    threading.Thread(target=clip.warm, daemon=True).start()
+
+app = build_app(ROOT / "results" / "figures", embedder=embed)
 
 if __name__ == "__main__":
     launch(app)
@@ -57,6 +89,13 @@ class SpaceError(Exception):
 
 def _name(requirement: str) -> str:
     return re.split(r"[<>=!~ ;\[]", requirement.strip(), maxsplit=1)[0].lower()
+
+
+def space_requirements(locked: list[str]) -> list[str]:
+    """The lock's pins with torch/torchvision swapped for ZEROGPU_PINS (D-047) and the
+    BUILDER_OWNED packages left to the Space builder."""
+    swapped = {_name(pin) for pin in ZEROGPU_PINS} | set(BUILDER_OWNED)
+    return [r for r in locked if _name(r) not in swapped] + list(ZEROGPU_PINS)
 
 
 def requirements(root: Path) -> list[str]:
@@ -142,7 +181,7 @@ def _prepare_out(root: Path, out: Path) -> None:
 
 
 def assemble_space(root: Path, out: Path) -> list[Path]:
-    """Write a self-contained Hugging Face Space (Gradio SDK) to `out`."""
+    """Write a self-contained Hugging Face Space (Gradio SDK, ZeroGPU hardware) to `out`."""
     root, out = root.resolve(), out.resolve()
     files = needed_files(root)
     reqs = requirements(root)
@@ -160,7 +199,7 @@ def assemble_space(root: Path, out: Path) -> list[Path]:
         shutil.copy2(f, dest)
     (out / "app.py").write_text(APP, encoding="utf-8", newline="\n")
     (out / "requirements.txt").write_text(
-        "\n".join([CPU_INDEX, *reqs]) + "\n", encoding="utf-8", newline="\n"
+        "\n".join(space_requirements(reqs)) + "\n", encoding="utf-8", newline="\n"
     )
     scorer = root / "results" / "demo" / "fusion_scorer.json"
     card = CARD.format(

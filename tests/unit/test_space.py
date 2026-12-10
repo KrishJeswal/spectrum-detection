@@ -6,7 +6,14 @@ import pytest
 from typer.testing import CliRunner
 
 from spectrum.cli import app
-from spectrum.space import CPU_INDEX, SpaceError, assemble_space, requirements
+from spectrum.space import (
+    BUILDER_OWNED,
+    ZEROGPU_PINS,
+    SpaceError,
+    assemble_space,
+    requirements,
+    space_requirements,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -19,6 +26,56 @@ def test_requirements_are_pinned_from_the_lock_without_dev_tools():
     assert "gradio==6.32.0" in reqs
     assert all("==" in r for r in reqs)
     assert not names & {"pytest", "ruff", "pyright"}
+
+
+# The Space builder's own pip line (build log of Krishj210/spectrum-detection, 2026-12-10).
+BUILDER_LINE = [
+    "torch<=2.13.0",
+    "gradio[oauth,mcp]==6.32.0",
+    "uvicorn>=0.14.0",
+    "websockets>=10.4",
+    "spaces==0.52.1",
+    "requests",
+]
+
+
+def test_space_requirements_swap_torch_and_leave_builder_owned_unpinned():
+    locked = [
+        "gradio==6.32.0",
+        "pydantic==2.14.4",
+        "pydantic-core==2.50.5",
+        "torch==2.15.0 ; sys_platform != 'linux'",
+        "torch==2.15.0+cpu ; sys_platform == 'linux'",
+        "torchvision==0.29.2+cpu ; sys_platform == 'linux'",
+        "timm==1.0.31",
+    ]
+    assert space_requirements(locked) == ["gradio==6.32.0", "timm==1.0.31", *ZEROGPU_PINS]
+
+
+@pytest.mark.slow
+def test_space_requirements_resolve_with_the_builders_pins(tmp_path):
+    out = tmp_path / "space"
+    assemble_space(ROOT, out)
+    builder = tmp_path / "builder.txt"
+    builder.write_text("\n".join(BUILDER_LINE) + "\n", encoding="utf-8")
+    done = subprocess.run(
+        [
+            "uv",
+            "pip",
+            "compile",
+            str(out / "requirements.txt"),
+            str(builder),
+            "--python-version",
+            "3.12",
+            "--python-platform",
+            "x86_64-manylinux_2_28",
+            "--no-header",
+            "--quiet",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_space_is_self_contained(tmp_path):
@@ -39,7 +96,10 @@ def test_space_is_self_contained(tmp_path):
     short = next(line for line in card.splitlines() if line.startswith("short_description:"))
     assert len(short.split(":", 1)[1].strip()) <= 60
     lines = (out / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    assert lines[0] == CPU_INDEX
+    assert set(ZEROGPU_PINS) <= set(lines)
+    assert not any(line.startswith("--") or "+cpu" in line for line in lines)
+    assert sum(line.startswith(("torch==", "torch ")) for line in lines) == 1
+    assert not {line.split("==")[0] for line in lines} & set(BUILDER_OWNED)
 
 
 def test_space_app_imports_its_own_copy_of_the_package(tmp_path):
