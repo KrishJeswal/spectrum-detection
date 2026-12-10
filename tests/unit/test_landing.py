@@ -2,7 +2,7 @@ import re
 
 import numpy as np
 
-from spectrum.landing import DEMO_ANCHOR, dct_basis_mosaic, landing_html
+from spectrum.landing import DEMO_PATH, dct_basis_mosaic, landing_html
 
 
 def test_mosaic_holds_the_64_dct_basis_patterns():
@@ -21,7 +21,7 @@ def test_mosaic_holds_the_64_dct_basis_patterns():
 def test_landing_has_four_full_sections_and_links_to_the_demo():
     html = landing_html((0.8597, 0.9734), (0.5645, 0.6713))
     assert len(re.findall(r'<section class="sd-sec', html)) == 4
-    assert html.count(f'href="#{DEMO_ANCHOR}"') == 2
+    assert html.count(f'href="{DEMO_PATH}"') == 2
     assert "Spectrum Detection" in html
     assert "multi-scale DCT and\n      Vision Transformers" in html
     assert "0.86&ndash;0.97" in html

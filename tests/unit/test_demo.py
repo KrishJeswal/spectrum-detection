@@ -233,7 +233,7 @@ def test_default_scorer_prefers_the_evaluated_model(tmp_path):
     assert default_scorer_path(figures).name == "fusion_scorer.json"
 
 
-def test_app_has_landing_then_demo_with_equal_cards(refs):
+def test_landing_and_demo_are_separate_pages_with_equal_cards(refs):
     pytest.importorskip("gradio")
     from spectrum.demo import CARD_HEIGHT, build_app
 
@@ -243,8 +243,17 @@ def test_app_has_landing_then_demo_with_equal_cards(refs):
     cards = [b for b in app.blocks.values() if isinstance(b, gr.Image)]
     assert {b.label for b in cards} == {"Face", "What the model sees"}
     assert {b.height for b in cards} == {CARD_HEIGHT}
-    html = [b.value for b in app.blocks.values() if isinstance(b, gr.HTML)]
-    assert any("Spectrum Detection" in str(v) for v in html)
+    assert [path for path, _, _ in app.pages] == ["", "demo"]
+    pages = {path: [b for b in app.blocks.values() if b.page == path] for path in ("", "demo")}
+    assert not any(isinstance(b, gr.Image) for b in pages[""])
+    assert {b.label for b in pages["demo"] if isinstance(b, gr.Image)} == {
+        "Face",
+        "What the model sees",
+    }
+    home = [str(b.value) for b in pages[""] if isinstance(b, gr.HTML)]
+    assert any('href="demo"' in v for v in home)
+    demo = [str(b.value) for b in pages["demo"] if isinstance(b, gr.HTML)]
+    assert any('href="./"' in v for v in demo)
 
 
 def test_uploads_are_rotated_by_exif_and_flattened_onto_white():

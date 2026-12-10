@@ -92,14 +92,14 @@ uv run spectrum report plots             # every report figure (+ CSVs) and the 
 uv run spectrum report check             # verify REPORT.md section 6-7 numbers against results/
 uv run spectrum report dct               # only the real-vs-fake DCT figures
 uv run spectrum demo export              # the demo's classifiers → results/demo/fusion_scorer.json
-uv run --group demo spectrum demo run    # landing page + demo on http://127.0.0.1:7860
+uv run --group demo spectrum demo run    # landing page on http://127.0.0.1:7860, demo at /demo
 ```
 
 Every stage is resumable: complete, valid outputs are skipped. Writes are atomic. An output built from a different manifest or different source pixels is refused until rerun with `--force`. All settings live in `configs/default.yaml`, or pass `-c path.yaml`.
 
 ## Demo
 
-`uv run --group demo spectrum demo run` (or `python demo/app.py`) opens a landing page followed by the demo. Upload a photo cropped to one face and choose a resolution and JPEG quality. You get:
+`uv run --group demo spectrum demo run` (or `python demo/app.py`) serves a landing page at `/` and the demo on its own page at `/demo`. Upload a photo cropped to one face and choose a resolution and JPEG quality. You get:
 - the face exactly as the classifier for that setting receives it;
 - a **fake probability** from that condition's **DCT + CLIP logistic regression**, the phase 04 model (test AUC 0.86–0.97, cross-dataset 0.56–0.67);
 - the face's radial DCT spectrum and 8×8 AC map against the real/fake training averages.

@@ -8,6 +8,8 @@ from PIL import Image
 from spectrum.viz.style import TIMES
 
 DEMO_ANCHOR = "sd-demo"
+# Relative, so the link also works under a path prefix (e.g. behind a proxy).
+DEMO_PATH = "demo"
 BLOCK = 8
 
 
@@ -84,7 +86,7 @@ def landing_html(
       <h1 id="sd-title">Spectrum Detection</h1>
       <p class="sd-lede">Low-resolution deepfake face detection using multi-scale DCT and
       Vision Transformers</p>
-      <a class="sd-link" href="#{DEMO_ANCHOR}">Go to the demo</a>
+      <a class="sd-link" href="{DEMO_PATH}">Go to the demo</a>
     </div>
     <figure class="sd-mosaic">
       <img src="{mosaic}" alt="The 64 basis patterns of the 8 by 8 discrete cosine transform,
@@ -126,7 +128,7 @@ def landing_html(
     <h2 id="sd-try">Try it on a face</h2>
     <p class="sd-lede">Upload a face crop, pick a resolution and JPEG quality, and see what
     the detector still finds.</p>
-    <a class="sd-button" href="#{DEMO_ANCHOR}">Open the demo</a>
+    <a class="sd-button" href="{DEMO_PATH}">Open the demo</a>
     <p class="sd-small">Runs on CPU. The first analysis loads the CLIP weights and takes
     longer.</p>
   </section>

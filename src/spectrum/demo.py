@@ -10,12 +10,12 @@ from PIL import Image, ImageOps
 from spectrum.config import Condition
 from spectrum.features.dct import DEFAULT_PARAMS, dct_features
 from spectrum.imageops import degrade, to_square_source
-from spectrum.landing import DEMO_ANCHOR, landing_html
+from spectrum.landing import DEMO_ANCHOR, DEMO_PATH, landing_html
 from spectrum.scorer import FUSION_FEATURES, load_scorer, predict_proba
 from spectrum.viz.style import TIMES
 
 SOURCE_SIZE = 256
-CARD_HEIGHT = "46vh"
+CARD_HEIGHT = "56vh"
 RESOLUTIONS = (32, 64, 128)
 QUALITIES = ("none", "90", "75", "50")
 # Neutral palette on a forced black page; series differ by shade and line style.
@@ -211,7 +211,7 @@ def radial_figure(result: dict[str, Any]):
     from matplotlib.figure import Figure
 
     ref, bins = result["reference"], np.arange(64)
-    fig = Figure(figsize=(7.2, 3.4))
+    fig = Figure(figsize=(8.4, 3.8))
     fig.patch.set_alpha(0)
     ax = fig.add_subplot()
     series = (
@@ -243,7 +243,7 @@ def ac_figure(result: dict[str, Any]):
     grids = (result["ac"], ref["ac_real"], ref["ac_fake"])
     lo = min(float(np.nanmin(g)) for g in grids)
     hi = max(float(np.nanmax(g)) for g in grids)
-    fig = Figure(figsize=(7.2, 2.7))
+    fig = Figure(figsize=(8.4, 3.0))
     fig.patch.set_alpha(0)
     axes = fig.subplots(1, 3)
     images = []
@@ -298,16 +298,18 @@ html { scroll-behavior: smooth; }
 .sd-cols > div { border-top: 1px solid #262626; padding-top: 22px; }
 .sd-landing .sd-tag { color: #fafafa; font-size: 0.85rem; margin-bottom: 12px; }
 .sd-tag span { color: #8a8a8a; margin-left: 10px; }
-.sd-landing .sd-foot { margin-top: 48px; color: #d4d4d4; }
+.sd-landing .sd-foot { margin-top: 48px; color: #d4d4d4; max-width: none; }
 .sd-steps { list-style: none; margin: 0; padding: 0; display: grid;
   grid-template-columns: repeat(4, 1fr); gap: 28px; }
 .sd-steps li { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
 .sd-step-n { font-size: 0.8rem; color: #8a8a8a; border: 1px solid #333; border-radius: 999px;
   width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; }
 .sd-landing .sd-steps p { font-size: 0.95rem; }
-.sd-results { display: flex; gap: 56px; margin-top: 64px; flex-wrap: wrap; }
-.sd-results > div { display: flex; flex-direction: column; gap: 6px; }
-.sd-num { font-size: 1.9rem; font-weight: 600; letter-spacing: -0.02em; color: #fafafa;
+.sd-results { display: flex; justify-content: center; gap: clamp(32px, 8vw, 120px);
+  flex-wrap: wrap; margin-top: 64px; padding: 32px 28px; border: 1px solid #262626;
+  border-radius: 14px; background: #0d0d0d; text-align: center; }
+.sd-results > div { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.sd-num { font-size: 2.1rem; font-weight: 600; letter-spacing: -0.02em; color: #fafafa;
   font-variant-numeric: tabular-nums; }
 .sd-cap { font-size: 0.75rem; color: #8a8a8a; max-width: 30ch; }
 .sd-cta-sec { align-items: flex-start; }
@@ -317,8 +319,15 @@ html { scroll-behavior: smooth; }
 .sd-landing .sd-small { margin-top: 18px; font-size: 0.75rem; color: #8a8a8a; }
 .sd-link:focus-visible, .sd-button:focus-visible { outline: 2px solid #fafafa;
   outline-offset: 4px; }
-#sd-demo { max-width: 920px; margin: 0 auto; padding: 12vh 24px 72px; min-height: 100vh;
-  box-sizing: border-box; gap: 24px !important; border-top: 1px solid #1a1a1a; }
+#sd-demo { max-width: 1120px; margin: 0 auto; padding: 0 24px 80px; min-height: 100vh;
+  box-sizing: border-box; gap: 28px !important; }
+#sd-top { display: flex; justify-content: space-between; align-items: center;
+  padding: 22px 0; margin-bottom: 4vh; border-bottom: 1px solid #262626;
+  font-family: var(--font-mono); font-size: 0.8rem; }
+#sd-top a { color: #e5e5e5 !important; text-decoration: none; }
+#sd-top a:hover { color: #fafafa !important; text-decoration: underline; }
+#sd-top a:focus-visible { outline: 2px solid #fafafa; outline-offset: 4px; }
+#sd-top span { color: #8a8a8a; letter-spacing: 0.14em; text-transform: uppercase; }
 #sd-demo .html-container { padding: 0 !important; }
 #sd-header h2 { font-size: 2rem; font-weight: 600; letter-spacing: -0.03em; margin: 0 0 10px; }
 #sd-header p { margin: 0; color: var(--body-text-color-subdued); font-size: 1rem; }
@@ -331,13 +340,13 @@ html { scroll-behavior: smooth; }
   .sd-hero-sec, .sd-cols { grid-template-columns: 1fr; }
   .sd-steps { grid-template-columns: 1fr 1fr; }
   .sd-sec { padding: 10vh 16px; }
-  #sd-demo { padding: 10vh 16px 56px; }
+  #sd-demo { padding: 0 16px 56px; }
   #sd-settings .wrap { flex-wrap: wrap !important; }
 }
 .sd-section { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em;
   color: var(--body-text-color-subdued); margin: 0 0 -16px 2px; }
 #sd-score, #sd-score > div { padding: 0 !important; margin: 0 !important; }
-.sd-card { border: 1px solid var(--border-color-primary); border-radius: 14px; padding: 26px 28px;
+.sd-card { border: 1px solid var(--border-color-primary); border-radius: 14px; padding: 32px 36px;
   background: var(--block-background-fill); }
 .sd-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em;
   color: var(--body-text-color-subdued); }
@@ -414,6 +423,7 @@ def default_scorer_path(figures_dir: Path) -> Path:
 
 def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any = None):
     import gradio as gr
+    from gradio.components.navbar import Navbar
 
     refs = load_references(figures_dir)
     scorer = load_scorer(scorer_path or default_scorer_path(figures_dir))
@@ -435,10 +445,15 @@ def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any 
         (min(e[k] for e in entries), max(e[k] for e in entries)) if entries else None
         for k in ("test_auc", "xtest_auc")
     ]
-    with gr.Blocks(title="Spectrum Detection") as app, gr.Column(elem_id="sd-main"):
+    with gr.Blocks(title="Spectrum Detection") as app:
+        # The pages link to each other themselves, so Gradio's page navbar stays hidden.
+        Navbar(visible=False)
         gr.HTML(landing_html(*ranges), padding=False, elem_id="sd-landing")
+    with app.route("Demo", f"/{DEMO_PATH}"), gr.Column(elem_id="sd-main"):
         with gr.Column(elem_id=DEMO_ANCHOR):
             gr.HTML(
+                '<nav id="sd-top"><a href="./" aria-label="Back to the Spectrum Detection '
+                'home page">&larr; Spectrum Detection</a><span>Demo</span></nav>'
                 '<div id="sd-header"><h2>Check a face</h2>'
                 "<p>Upload a photo cropped to one face; a non-square upload is cropped to its "
                 "centre square. <em>What the model sees</em> is exactly what the classifier for "
