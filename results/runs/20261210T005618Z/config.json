@@ -1,0 +1,54 @@
+{
+  "paths": {
+    "raw": "data/raw",
+    "processed": "data/processed",
+    "features": "data/features",
+    "results": "results"
+  },
+  "data": {
+    "seed": 0,
+    "source_size": 256,
+    "n_train": 20000,
+    "n_val": 5000,
+    "n_test": 10000,
+    "n_xtest": 10000,
+    "phash_max_distance": 4,
+    "resolutions": [
+      32,
+      64,
+      128
+    ],
+    "jpeg_qualities": [
+      null,
+      90,
+      75,
+      50
+    ]
+  },
+  "eval": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "lr_C": [
+      0.0001,
+      0.001,
+      0.01,
+      0.1,
+      1.0,
+      10.0
+    ],
+    "mlp_hidden": [
+      128,
+      512
+    ],
+    "mlp_alpha": [
+      0.0001,
+      0.01,
+      1.0
+    ],
+    "n_bootstrap": 1000,
+    "ci_level": 0.95
+  }
+}

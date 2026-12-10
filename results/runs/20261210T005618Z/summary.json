@@ -1,0 +1,35 @@
+{
+  "started": "2026-12-10T00:56:18+00:00",
+  "finished": "2026-12-10T00:57:52+00:00",
+  "rows": 576,
+  "conditions": [
+    "r32_qnone",
+    "r32_q90",
+    "r32_q75",
+    "r32_q50",
+    "r64_qnone",
+    "r64_q90",
+    "r64_q75",
+    "r64_q50",
+    "r128_qnone",
+    "r128_q90",
+    "r128_q75",
+    "r128_q50"
+  ],
+  "feature_sets": [
+    "dct",
+    "imagenet",
+    "clip",
+    "dct+clip"
+  ],
+  "heads": [
+    "lr",
+    "mlp"
+  ],
+  "manifest_sha256": "f9ba971490c534168ca2ab8be25c4f284122feacab82e3c4f4b7db91d1239818",
+  "versions": {
+    "numpy": "2.5.5",
+    "scikit-learn": "1.9.1",
+    "polars": "2.2.0"
+  }
+}
