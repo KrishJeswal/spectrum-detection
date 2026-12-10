@@ -129,7 +129,6 @@ def landing_html(
     <p class="sd-lede">Upload a face crop, pick a resolution and JPEG quality, and see what
     the detector still finds.</p>
     <a class="sd-button" href="{DEMO_PATH}">Open the demo</a>
-    <p class="sd-small">Runs on CPU. The first analysis loads the CLIP weights and takes
-    longer.</p>
+    <p class="sd-small">The first analysis loads the CLIP weights and takes longer.</p>
   </section>
 </div>"""

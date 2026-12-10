@@ -455,13 +455,13 @@ def _delta_forest(deltas: pl.DataFrame, out: Path) -> list[Path]:
     fig.legend(
         handles=handles,
         loc="upper left",
-        bbox_to_anchor=(0.015, 0.965),
+        bbox_to_anchor=(0.015, 0.95),
         frameon=False,
         fontsize=8,
         ncol=3,
     )
     fig.suptitle(
-        f"Paired {DELTA}AUC of dct+clip over the best single branch (chosen on val); "
+        f"Paired {DELTA}AUC of dct+clip over the best single branch (chosen on val)\n"
         "one row per seed, 95 % paired cluster-bootstrap CI; x scales differ per panel",
         fontsize=10,
         color=TEXT,
