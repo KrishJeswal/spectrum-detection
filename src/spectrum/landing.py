@@ -39,7 +39,8 @@ def _png_data_uri(pixels: np.ndarray) -> str:
 STEPS = (
     (
         "Crop",
-        "Your upload is cropped to a square and resized to 256 px, the size of the training faces.",
+        "Your upload is cropped to its centre square and, if larger, resized to 256 px, "
+        "the size of the training faces.",
     ),
     (
         "Degrade",
@@ -100,8 +101,8 @@ def landing_html(
       <div>
         <p class="sd-tag">Multi-scale DCT <span>442 features</span></p>
         <p>Splits the face into 8{TIMES}8 blocks at several scales and measures how much
-        energy sits at each frequency. Generators and resampling leave traces there;
-        compression erases many of them.</p>
+        energy sits at each frequency. Generators leave traces there; downsampling and
+        compression erase many of them.</p>
       </div>
       <div>
         <p class="sd-tag">Vision Transformer <span>768 features</span></p>
@@ -110,7 +111,8 @@ def landing_html(
       </div>
     </div>
     <p class="sd-foot">The detector joins both, 1,210 features, and fits one logistic
-    regression for each resolution and JPEG quality.</p>
+    regression for each resolution and JPEG quality. CLIP does almost all of the work: adding
+    the DCT features changes test AUC by at most about 0.003.</p>
   </section>
 
   <section class="sd-sec" aria-labelledby="sd-how">

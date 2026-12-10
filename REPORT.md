@@ -249,8 +249,8 @@ The per-fit bound itself was the weak part of the design. Applied 120 times with
 2. **Do DCT statistics help?** On their own they carry real but modest signal (0.727–0.798). Fused with CLIP they add up to 0.0032 AUC on test and 0.0128 on xtest with a linear head, and nothing detectable with the MLP. A family-wise two-sided test can't confirm any of it at 1,000 resamples; one-sided (post hoc), 7 of the 15 linear claims hold.
 3. **How far does performance drop cross-dataset?** To 0.514–0.699 AUC, with most real FFHQ faces classified as fake at the val threshold. The models learned the primary dataset's characteristics, framing included, more than generator-agnostic artefacts.
 
-### 6.7 Preliminary DCT-only scorer (demo)
-Built before the evaluation for the demo; one seed, no CIs, the original C grid {0.01, 0.1, 1, 10}. Its numbers match the full evaluation's DCT logistic-regression column to three decimals, so the demo's DCT scores are consistent with section 6.2.
+### 6.7 Preliminary DCT-only scorer (superseded demo model)
+Built before the evaluation for an early demo preview; one seed, no CIs, the original C grid {0.01, 0.1, 1, 10}. Its numbers match the full evaluation's DCT logistic-regression column to three decimals. The demo now scores with the dct + clip logistic regression of section 6.2, exported unchanged per condition (`results/demo/fusion_scorer.json`); this scorer is only its fallback when that file is missing.
 
 | | none | q90 | q75 | q50 |
 |---|---|---|---|---|

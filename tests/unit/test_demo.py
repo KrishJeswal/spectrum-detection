@@ -260,3 +260,20 @@ def test_uploads_are_rotated_by_exif_and_flattened_onto_white():
     buf = io.BytesIO()
     tall.save(buf, format="JPEG", exif=exif)
     assert prepare_upload(Image.open(io.BytesIO(buf.getvalue()))).size == (20, 40)
+
+
+def test_transparent_upload_reaches_the_model_on_white(refs, fusion, tmp_path):
+    pytest.importorskip("gradio")
+    import gradio as gr
+    from gradio.data_classes import ImageData
+
+    from spectrum.demo import build_app
+
+    app = build_app(FIGURES, FUSION, embedder=StubEmbedder())
+    inputs = [b for b in app.blocks.values() if isinstance(b, gr.Image) and b.label == "Face"]
+    png = tmp_path / "cutout.png"
+    Image.new("RGBA", (300, 300), (0, 0, 0, 0)).save(png)
+    uploaded = inputs[0].preprocess(ImageData(path=str(png)))
+    assert isinstance(uploaded, Image.Image)
+    out = analyse(uploaded, Condition(64, None), refs, fusion, StubEmbedder())
+    assert (out["degraded"] == 255).all()

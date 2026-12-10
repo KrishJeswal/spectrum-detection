@@ -1,4 +1,5 @@
 import csv
+import threading
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -68,13 +69,22 @@ class ClipEmbedder:
     def __init__(self, device: str = "cpu", pretrained: bool = True) -> None:
         self.device, self.pretrained = device, pretrained
         self._model: Any = None
+        self._lock = threading.Lock()
+
+    def warm(self) -> None:
+        """Load the weights now (the Space calls this in a background thread at startup, so the
+        first visitor doesn't wait for the download)."""
+        from spectrum.features.vit import load_model
+
+        with self._lock:
+            if self._model is None:
+                self._model = load_model("clip", self.device, pretrained=self.pretrained)
 
     def __call__(self, degraded: np.ndarray) -> np.ndarray:
-        from spectrum.features.vit import embed, load_model
+        from spectrum.features.vit import embed
         from spectrum.imageops import to_vit_input
 
-        if self._model is None:
-            self._model = load_model("clip", self.device, pretrained=self.pretrained)
+        self.warm()
         model, mean, std, _ = self._model
         return embed(model, to_vit_input(degraded)[None], mean, std, self.device)[0]
 
@@ -145,8 +155,8 @@ def score_card(result: dict[str, Any]) -> str:
     if xtest is not None:
         meta += f" \u00b7 cross-dataset AUC {xtest:.2f}"
     note = (
-        "Reliable on faces like the training data. On another dataset most real faces "
-        "were scored fake, so treat a high score on your own photo with caution."
+        "Trained and tested on one face-swap dataset (test AUC above). On a different dataset "
+        "most real faces were scored fake, so a score on your own photo means little."
         if fusion
         else "Preliminary: one seed, no confidence intervals, DCT features only."
     )
@@ -273,13 +283,13 @@ html { scroll-behavior: smooth; }
 .sd-eyebrow, .sd-tag, .sd-step-n, .sd-cap, .sd-small, .sd-mosaic figcaption {
   font-family: var(--font-mono); }
 .sd-landing .sd-eyebrow { font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase;
-  color: #737373; margin-bottom: 18px; }
+  color: #8a8a8a; margin-bottom: 18px; }
 .sd-hero-sec { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center;
   gap: clamp(32px, 6vw, 88px); }
 .sd-mosaic { margin: 0; }
 .sd-mosaic img { width: 100%; max-width: 440px; aspect-ratio: 1; image-rendering: pixelated;
   display: block; border-radius: 4px; }
-.sd-mosaic figcaption { margin-top: 14px; font-size: 0.75rem; line-height: 1.5; color: #737373;
+.sd-mosaic figcaption { margin-top: 14px; font-size: 0.75rem; line-height: 1.5; color: #8a8a8a;
   max-width: 440px; }
 .sd-link { display: inline-block; margin-top: 36px; color: #e5e5e5 !important;
   text-decoration: none; border-bottom: 1px solid #525252; padding-bottom: 3px; }
@@ -287,24 +297,24 @@ html { scroll-behavior: smooth; }
 .sd-cols { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 5vw, 72px); }
 .sd-cols > div { border-top: 1px solid #262626; padding-top: 22px; }
 .sd-landing .sd-tag { color: #fafafa; font-size: 0.85rem; margin-bottom: 12px; }
-.sd-tag span { color: #737373; margin-left: 10px; }
+.sd-tag span { color: #8a8a8a; margin-left: 10px; }
 .sd-landing .sd-foot { margin-top: 48px; color: #d4d4d4; }
 .sd-steps { list-style: none; margin: 0; padding: 0; display: grid;
   grid-template-columns: repeat(4, 1fr); gap: 28px; }
 .sd-steps li { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
-.sd-step-n { font-size: 0.8rem; color: #737373; border: 1px solid #333; border-radius: 999px;
+.sd-step-n { font-size: 0.8rem; color: #8a8a8a; border: 1px solid #333; border-radius: 999px;
   width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; }
 .sd-landing .sd-steps p { font-size: 0.95rem; }
 .sd-results { display: flex; gap: 56px; margin-top: 64px; flex-wrap: wrap; }
 .sd-results > div { display: flex; flex-direction: column; gap: 6px; }
 .sd-num { font-size: 1.9rem; font-weight: 600; letter-spacing: -0.02em; color: #fafafa;
   font-variant-numeric: tabular-nums; }
-.sd-cap { font-size: 0.75rem; color: #737373; max-width: 30ch; }
+.sd-cap { font-size: 0.75rem; color: #8a8a8a; max-width: 30ch; }
 .sd-cta-sec { align-items: flex-start; }
 .sd-button { margin-top: 36px; display: inline-block; background: #fafafa; color: #000 !important;
   text-decoration: none; font-weight: 600; padding: 14px 26px; border-radius: 999px; }
 .sd-button:hover { background: #d4d4d4; }
-.sd-landing .sd-small { margin-top: 18px; font-size: 0.75rem; color: #737373; }
+.sd-landing .sd-small { margin-top: 18px; font-size: 0.75rem; color: #8a8a8a; }
 .sd-link:focus-visible, .sd-button:focus-visible { outline: 2px solid #fafafa;
   outline-offset: 4px; }
 #sd-demo { max-width: 920px; margin: 0 auto; padding: 12vh 24px 72px; min-height: 100vh;
@@ -337,7 +347,7 @@ html { scroll-behavior: smooth; }
   font-size: 0.85rem; color: var(--body-text-color); }
 .sd-meter { position: relative; height: 6px; border-radius: 999px; background: #262626; }
 .sd-fill { height: 100%; border-radius: 999px; background: #e5e5e5; }
-.sd-thr { position: absolute; top: -5px; width: 2px; height: 16px; background: #737373; }
+.sd-thr { position: absolute; top: -5px; width: 2px; height: 16px; background: #8a8a8a; }
 .sd-scale { display: flex; justify-content: space-between; font-size: 0.75rem;
   color: var(--body-text-color-subdued); margin-top: 8px; }
 .sd-meta { margin-top: 18px; font-size: 0.85rem; }
@@ -438,6 +448,9 @@ def build_app(figures_dir: Path, scorer_path: Path | None = None, embedder: Any 
             with gr.Row(elem_id="sd-pair", equal_height=True):
                 image = gr.Image(
                     type="pil",
+                    # None keeps the alpha channel so prepare_upload can flatten it onto white;
+                    # Gradio's default "RGB" would turn transparent pixels black first.
+                    image_mode=None,
                     label="Face",
                     sources=["upload", "clipboard"],
                     height=CARD_HEIGHT,

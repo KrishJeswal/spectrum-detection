@@ -535,8 +535,8 @@ def demo_run(
 
     try:
         app_ = demo.build_app(cfg.paths.results / "figures")
-    except FileNotFoundError as e:
-        typer.echo(str(e), err=True)
+    except (FileNotFoundError, ValueError) as e:
+        typer.echo(f"demo run failed: {e}", err=True)
         raise typer.Exit(code=2) from None
     demo.launch(app_, server_port=port, share=share)
 
