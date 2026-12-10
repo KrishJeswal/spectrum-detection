@@ -247,3 +247,26 @@ def test_claims_table_intersection_union_p_values():
     assert mlp["holm_better"] is False
     assert lr["claim"] == "fusion better"
     assert lr["delta_mean"] == pytest.approx(0.002)
+
+
+def test_claims_table_takes_the_least_favourable_seed_and_flags_worse():
+    from spectrum.viz.results import claims_table
+
+    d = synthetic_deltas()
+    per_seed = {0: 0.0, 1: 0.002, 2: 0.01}
+    d = d.with_columns(
+        pl.when(pl.col("head") == "lr")
+        .then(pl.col("seed").replace_strict(per_seed, return_dtype=pl.Float64))
+        .otherwise(1.0)
+        .alias("p_le_0")
+    )
+    t = claims_table(d, n_boot=1000)
+    lr = t.filter(pl.col("head") == "lr").row(0, named=True)
+    assert lr["p_better"] == pytest.approx(11 / 1001)
+    assert lr["p_worse"] == pytest.approx(1.0)
+    assert lr["p_two_sided"] == pytest.approx(22 / 1001)
+    mlp = t.filter(pl.col("head") == "mlp").row(0, named=True)
+    assert mlp["p_worse"] == pytest.approx(1 / 1001)
+    assert mlp["p_two_sided"] == pytest.approx(2 / 1001)
+    assert mlp["holm_worse"] is True
+    assert lr["holm_worse"] is False

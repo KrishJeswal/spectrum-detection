@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
@@ -90,65 +91,169 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+RATES_HEADER = (
+    "| feature set | head | test TPR (fakes) | test TNR (reals) "
+    "| xtest TPR (fakes) | xtest TNR (reals) |"
+)
+SHUFFLE_HEADER = "| condition | mean AUC | Bonferroni interval | min–max of 10 fits | pass |"  # noqa: RUF001
+LAP_MEAN = re.compile(
+    rf"`lap_mean` alone scores test AUC ([{MINUS}\d.]+) \[([\d.]+), ([\d.]+)\] "
+    rf"and xtest ([{MINUS}\d.]+) \[([\d.]+), ([\d.]+)\]"
+)
+DASH = "–"  # noqa: RUF001
+
+
+def _one(df: pl.DataFrame, **keys: str) -> dict[str, Any] | None:
+    rows = df.filter(*(pl.col(k) == v for k, v in keys.items()))
+    return rows.row(0, named=True) if rows.height == 1 else None
+
+
+def _auc_row(cells: list[str], ctx: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    if ctx["eval_set"] is None:
+        raise ValueError("AUC table without a preceding **Test AUC** / **xtest AUC** label")
+    out = []
+    cond = cells[0]
+    for fs, cell in zip(("dct", "imagenet", "clip", "dct+clip"), cells[1:], strict=True):
+        for head, shown in zip(("lr", "mlp"), cell.split(" / "), strict=True):
+            row = _one(
+                ctx["summary"], condition=cond, feature_set=fs, head=head, eval_set=ctx["eval_set"]
+            )
+            out.append(
+                (
+                    f"{ctx['eval_set']} AUC {cond} {fs} {head}",
+                    shown,
+                    None if row is None else _fmt(row["auc"], 3),
+                )
+            )
+    return out
+
+
+def _prelim_row(cells: list[str], ctx: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    out = []
+    res = cells[0].split()[0]
+    for q, cell in zip(("none", "90", "75", "50"), cells[1:], strict=True):
+        cond = f"{res}_q{q}"
+        for es, shown in zip(("test", "xtest"), cell.split(" / "), strict=True):
+            row = _one(ctx["summary"], condition=cond, feature_set="dct", head="lr", eval_set=es)
+            out.append(
+                (f"preliminary {cond} {es}", shown, None if row is None else _fmt(row["auc"], 3))
+            )
+    return out
+
+
+def _claims_row(cells: list[str], ctx: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    head, es = cells[0].lower(), cells[1]
+    part = ctx["claims"].filter((pl.col("head") == head) & (pl.col("eval_set") == es))
+    names = ("fusion better", "no claim", "fusion worse")
+    if len(cells) != 5:
+        raise ValueError("expected 5 cells")
+    return [
+        (f"claims {cells[0]} {es} {c}", shown, str(part.filter(pl.col("claim") == c).height))
+        for c, shown in zip(names, cells[2:5], strict=True)
+    ]
+
+
+def _rates_row(cells: list[str], ctx: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    fs, head = cells[0], cells[1]
+    out = []
+    cols = (("test", "tpr"), ("test", "tnr"), ("xtest", "tpr"), ("xtest", "tnr"))
+    for (es, rate), shown in zip(cols, cells[2:], strict=True):
+        v = ctx["rates"].filter(
+            (pl.col("feature_set") == fs) & (pl.col("head") == head) & (pl.col("eval_set") == es)
+        )[rate]
+        want = None if v.is_empty() else f"{_fmt(v.min(), 3)}{DASH}{_fmt(v.max(), 3)}"
+        out.append((f"class rates {fs} {head} {es} {rate}", shown, want))
+    return out
+
+
+def _shuffle_row(cells: list[str], ctx: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    cond = cells[0]
+    row = _one(ctx["controls_summary"], condition=cond)
+    if row is None:
+        return [(f"label shuffle {cond}", cells[1], None)]
+    passed = cells[4].strip("*")
+    return [
+        (f"label shuffle {cond} mean", cells[1], _fmt(row["mean_auc"], 4)),
+        (
+            f"label shuffle {cond} interval",
+            cells[2],
+            f"[{_fmt(row['lo'], 4)}, {_fmt(row['hi'], 4)}]",
+        ),
+        (
+            f"label shuffle {cond} min-max",
+            cells[3],
+            f"{_fmt(row['min_auc'], 4)}{DASH}{_fmt(row['max_auc'], 4)}",
+        ),
+        (f"label shuffle {cond} pass", passed, "yes" if row["pass"] else "no"),
+    ]
+
+
+TABLES = {
+    AUC_HEADER: _auc_row,
+    PRELIM_HEADER: _prelim_row,
+    CLAIMS_HEADER: _claims_row,
+    RATES_HEADER: _rates_row,
+    SHUFFLE_HEADER: _shuffle_row,
+}
+
+
+def _check_lap_mean(section: str, controls: pl.DataFrame) -> list[str]:
+    match = LAP_MEAN.search(section)
+    if match is None:
+        return []
+    problems = []
+    shown = [g.replace(MINUS, "-") for g in match.groups()]
+    for es, (auc, lo, hi) in (("test", shown[:3]), ("xtest", shown[3:])):
+        row = _one(controls, kind="shortcut_lap_mean", eval_set=es)
+        want = None if row is None else [_fmt(row[k], 3) for k in ("auc", "auc_lo", "auc_hi")]
+        if want != [auc, lo, hi]:
+            problems.append(f"lap_mean {es}: shows {[auc, lo, hi]}, results give {want}")
+    return problems
+
+
 def _check_tables(section: str, sources: dict[str, pl.DataFrame], n_boot: int) -> list[str]:
-    summary = summarise_metrics(sources["metrics"])
-    claims = claims_table(sources["deltas"], n_boot)
-    problems: list[str] = []
+    metrics = sources["metrics"]
+    ctx: dict[str, Any] = {
+        "summary": summarise_metrics(metrics),
+        "claims": claims_table(sources["deltas"], n_boot),
+        "controls_summary": sources["controls_summary"],
+        "rates": metrics.group_by("condition", "feature_set", "head", "eval_set").agg(
+            pl.col(c).mean() for c in ("tpr", "tnr") if c in metrics.columns
+        ),
+        "eval_set": None,
+    }
+    problems: list[str] = _check_lap_mean(section, sources["controls"])
     lines = section.splitlines()
-    eval_set = None
     for i, line in enumerate(lines):
         low = line.lower()
         if "**test auc**" in low:
-            eval_set = "test"
+            ctx["eval_set"] = "test"
         elif "**xtest auc**" in low:
-            eval_set = "xtest"
-        header = line.strip()
-        if header not in (AUC_HEADER, PRELIM_HEADER, CLAIMS_HEADER):
+            ctx["eval_set"] = "xtest"
+        checker = TABLES.get(line.strip())
+        if checker is None:
             continue
         for row in lines[i + 2 :]:
             if not row.strip().startswith("|"):
                 break
-            cells = _cells(row)
-            if header == AUC_HEADER:
-                if eval_set is None:
-                    problems.append(f"AUC table without a Test/xtest AUC label: {row.strip()}")
-                    continue
-                cond = cells[0]
-                for fs, cell in zip(
-                    ("dct", "imagenet", "clip", "dct+clip"), cells[1:], strict=True
-                ):
-                    for head, shown in zip(("lr", "mlp"), cell.split(" / "), strict=True):
-                        want = _auc(summary, cond, fs, head, eval_set)
-                        if want is None or _fmt(want, 3) != shown:
-                            problems.append(
-                                f"{eval_set} AUC table {cond} {fs} {head}: shows {shown}, "
-                                f"results give {'nothing' if want is None else _fmt(want, 3)}"
-                            )
-            elif header == PRELIM_HEADER:
-                res = cells[0].split()[0]
-                for q, cell in zip(("none", "90", "75", "50"), cells[1:], strict=True):
-                    cond = f"{res}_q{q}"
-                    for es, shown in zip(("test", "xtest"), cell.split(" / "), strict=True):
-                        want = _auc(summary, cond, "dct", "lr", es)
-                        if want is None or _fmt(want, 3) != shown:
-                            problems.append(f"preliminary table {cond} {es}: shows {shown}")
-            else:
-                head, es = cells[0].lower(), cells[1]
-                part = claims.filter((pl.col("head") == head) & (pl.col("eval_set") == es))
-                want = [
-                    part.filter(pl.col("claim") == c).height
-                    for c in ("fusion better", "no claim", "fusion worse")
-                ]
-                if [int(c) for c in cells[2:5]] != want:
-                    problems.append(
-                        f"claims table {cells[0]} {es}: shows {cells[2:5]}, want {want}"
-                    )
+            try:
+                cells = checker(_cells(row), ctx)
+            except (ValueError, IndexError, TypeError) as e:
+                problems.append(f"malformed table row ({e}): {row.strip()}")
+                continue
+            problems.extend(
+                f"{label}: shows {shown}, results give {'nothing' if want is None else want}"
+                for label, shown, want in cells
+                if shown != want
+            )
     return problems
 
 
 def check_report(text: str, results_dir: Path, n_boot: int = 1000) -> list[str]:
     """Problems with sections 6-7 of the report: table cells that differ from the results, and
-    decimals that match no value in results/ at the precision shown."""
+    decimals that match no value in results/ at the precision shown. Tables (AUC, preliminary,
+    claims, class rates, label shuffle) and the lap_mean line are recomputed exactly; other prose
+    decimals only pass a membership test against the pooled results."""
     sources = load_sources(results_dir)
     section = _section(text, "6.", "8.")
     problems = _check_tables(section, sources, n_boot)

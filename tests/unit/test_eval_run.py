@@ -25,7 +25,7 @@ runner = CliRunner()
 
 def test_full_grid_rows_and_columns(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    out, _ = run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    out, _ = run_eval(cfg, df, log=lambda _: None)
     assert out.height == 2 * len(FEATURE_SETS) * 2 * 2 * len(EVAL_SETS)
     assert (
         out.select("condition", "feature_set", "head", "seed", "eval_set").n_unique() == out.height
@@ -42,7 +42,7 @@ def test_full_grid_rows_and_columns(eval_pipeline, tmp_path):
 
 def test_metrics_match_the_cached_scores(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    out, _ = run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    out, _ = run_eval(cfg, df, log=lambda _: None)
     split = Split.of(df)
     cond = cfg.conditions[1]
     with np.load(cache_path(eval_dir(cfg), cond, "dct+clip", "mlp", 1)) as z:
@@ -59,7 +59,7 @@ def test_metrics_match_the_cached_scores(eval_pipeline, tmp_path):
 
 def test_lr_is_shared_across_seeds_and_mlp_is_not(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    out, _ = run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    out, _ = run_eval(cfg, df, log=lambda _: None)
     point = out.filter(pl.col("eval_set") == "test").pivot(
         on="seed", index=["condition", "feature_set", "head"], values="auc"
     )
@@ -71,9 +71,9 @@ def test_lr_is_shared_across_seeds_and_mlp_is_not(eval_pipeline, tmp_path):
 
 def test_rerun_reuses_the_cache_and_reproduces_metrics(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    first, _ = run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    first, _ = run_eval(cfg, df, log=lambda _: None)
     lines: list[str] = []
-    second, run_dir = run_eval(cfg, df, repo_root=tmp_path, log=lines.append)
+    second, run_dir = run_eval(cfg, df, log=lines.append)
     assert lines
     assert all(line.endswith("(cached)") for line in lines)
     assert second.equals(first)
@@ -85,7 +85,7 @@ def test_rerun_reuses_the_cache_and_reproduces_metrics(eval_pipeline, tmp_path):
 
 def test_changed_features_invalidate_the_cache(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
     images = cfg.paths.processed / "images"
     cond = cfg.conditions[0]
     x = load_feature_set(cfg.paths.features, images, df, cond, "dct") * np.float32(1.01)
@@ -100,7 +100,7 @@ def test_changed_features_invalidate_the_cache(eval_pipeline, tmp_path):
         source_array_sha256=source_hash(images, cond, df),
     )
     lines: list[str] = []
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
     fresh = [line for line in lines if not line.endswith("(cached)")]
     assert fresh
     assert all(line.startswith(cfg.conditions[0].id) for line in fresh)
@@ -108,7 +108,7 @@ def test_changed_features_invalidate_the_cache(eval_pipeline, tmp_path):
 
 def test_run_folder_records_config_git_and_log(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    out, run_dir = run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+    out, run_dir = run_eval(cfg, df, feature_sets=["dct"], log=lambda _: None)
     assert run_dir.parent == cfg.paths.results / "runs"
     config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     assert config["eval"]["seeds"] == [0, 1]
@@ -119,7 +119,7 @@ def test_run_folder_records_config_git_and_log(eval_pipeline, tmp_path):
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["rows"] == out.height
     assert "scikit-learn" in summary["versions"]
-    _, again = run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+    _, again = run_eval(cfg, df, feature_sets=["dct"], log=lambda _: None)
     assert again != run_dir
 
 
@@ -145,7 +145,7 @@ def test_unknown_feature_set_or_head(eval_pipeline, tmp_path):
 def test_missing_features_are_refused(make_pipeline, eval_sizes, tmp_path):
     cfg, df, _, _ = make_pipeline(resolutions=[32], jpeg_qualities=["none"], **eval_sizes)
     with pytest.raises(FeatureError, match="not extracted"):
-        run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+        run_eval(cfg, df, feature_sets=["dct"], log=lambda _: None)
     assert not (cfg.paths.results / "runs").exists()
 
 
@@ -192,11 +192,11 @@ def test_git_state_without_git(tmp_path, monkeypatch):
 
 def test_corrupt_cache_file_is_refitted(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
     path = cache_path(eval_dir(cfg), cfg.conditions[0], "dct", "lr", 0)
     path.write_bytes(b"not an npz")
     lines: list[str] = []
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
     (s0,) = [line for line in lines if line.startswith(f"{cfg.conditions[0].id} dct lr s0")]
     assert not s0.endswith("(cached)")
     with np.load(path) as z:
@@ -213,7 +213,7 @@ def test_cache_is_bound_to_labels_split_and_code_version(
     eval_pipeline, tmp_path, monkeypatch, change
 ):
     cfg, df, _ = eval_pipeline
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
     if change == "label":
         test_rows = Split.of(df).rows["test"]
         a, b = (int(i) for i in test_rows[[0, -1]])
@@ -229,18 +229,18 @@ def test_cache_is_bound_to_labels_split_and_code_version(
     else:
         monkeypatch.setattr(run_mod, "CACHE_VERSION", run_mod.CACHE_VERSION + 1)
     lines: list[str] = []
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
     assert not _lr_line(lines, cfg).endswith("(cached)")
 
 
 def test_truncated_cache_file_is_refitted(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
     path = cache_path(eval_dir(cfg), cfg.conditions[0], "dct", "lr", 0)
     data = path.read_bytes()
     path.write_bytes(data[: len(data) // 2])
     lines: list[str] = []
-    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], repo_root=tmp_path, log=lines.append)
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
     assert not _lr_line(lines, cfg).endswith("(cached)")
 
 
@@ -283,6 +283,16 @@ def test_fits_made_on_a_dirty_tree_are_never_reused(eval_pipeline, tmp_path, mon
     assert _lr_line(lines, cfg).endswith("(cached)")
 
 
+def test_fits_without_a_known_commit_are_never_reused(eval_pipeline, monkeypatch):
+    cfg, df, _ = eval_pipeline
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "unknown", "dirty": None})
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lambda _: None)
+    monkeypatch.setattr(run_mod, "git_state", lambda root=None: {"sha": "d" * 40, "dirty": False})
+    lines: list[str] = []
+    run_eval(cfg, df, feature_sets=["dct"], heads=["lr"], log=lines.append)
+    assert not _lr_line(lines, cfg).endswith("(cached)")
+
+
 def test_git_state_unknown_inside_an_ignored_folder(tmp_path):
     import subprocess
 
@@ -301,7 +311,7 @@ def test_git_state_unknown_inside_an_ignored_folder(tmp_path):
 
 def test_metrics_carry_class_rates_consistent_with_accuracy(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    out, _ = run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+    out, _ = run_eval(cfg, df, feature_sets=["dct"], log=lambda _: None)
     for r in out.iter_rows(named=True):
         y = Split.of(df).labels[Split.of(df).rows[r["eval_set"]]]
         pos = float(y.mean())

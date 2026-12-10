@@ -37,7 +37,9 @@ def controls_frames():
 def write_results(tmp_path):
     results = tmp_path / "results"
     results.mkdir()
-    synthetic_metrics().write_parquet(results / "metrics.parquet")
+    synthetic_metrics().with_columns(
+        (0.8 + 0.01 * pl.col("seed")).alias("tpr"), (0.6 + 0.01 * pl.col("seed")).alias("tnr")
+    ).write_parquet(results / "metrics.parquet")
     synthetic_deltas().write_parquet(results / "deltas.parquet")
     per_fit, summary = controls_frames()
     per_fit.write_parquet(results / "controls.parquet")
@@ -133,3 +135,56 @@ def test_cli_report_check(tmp_path, make_config, raw_tree):
         app, ["-c", str(cfg_path), "report", "check", "--report", str(tmp_path / "nope.md")]
     )
     assert missing.exit_code == 2
+
+
+SHUFFLE = """
+| condition | mean AUC | Bonferroni interval | min\u2013max of 10 fits | pass |
+|---|---|---|---|---|
+| r32_qnone | {mean} | [0.4111, 0.5935] | 0.4812\u20130.5234 | {passed} |
+"""
+RATES = """
+| feature set | head | test TPR (fakes) | test TNR (reals) | xtest TPR (fakes) | xtest TNR (reals) |
+|---|---|---|---|---|---|
+| clip | lr | {tpr} | 0.610\u20130.610 | 0.810\u20130.810 | 0.610\u20130.610 |
+"""
+LAP = "`lap_mean` alone scores test AUC {auc} [0.515, 0.538] and xtest 0.433 [0.422, 0.444]."
+
+
+def with_extra(extra: str) -> str:
+    return report().replace("## 7. Limitations", extra + "\n## 7. Limitations")
+
+
+def test_label_shuffle_table_is_recomputed_exactly(tmp_path):
+    results = write_results(tmp_path)
+    good = SHUFFLE.format(mean="0.5023", passed="yes")
+    assert check_report(with_extra(good), results) == []
+    swapped = SHUFFLE.format(mean="0.5013", passed="yes")
+    assert any(
+        "label shuffle r32_qnone mean" in p for p in check_report(with_extra(swapped), results)
+    )
+    flipped = SHUFFLE.format(mean="0.5023", passed="**no**")
+    assert any("pass" in p for p in check_report(with_extra(flipped), results))
+
+
+def test_class_rate_table_is_recomputed_exactly(tmp_path):
+    results = write_results(tmp_path)
+    assert check_report(with_extra(RATES.format(tpr="0.810\u20130.810")), results) == []
+    problems = check_report(with_extra(RATES.format(tpr="0.810\u20130.811")), results)
+    assert any("class rates clip lr test tpr" in p for p in problems)
+
+
+def test_lap_mean_line_is_checked_against_the_shortcut_rows(tmp_path):
+    results = write_results(tmp_path)
+    # Only a test row exists in the synthetic controls, so xtest is reported as missing.
+    problems = check_report(with_extra(LAP.format(auc="0.527")), results)
+    assert [p for p in problems if "lap_mean test" in p] == []
+    problems = check_report(with_extra(LAP.format(auc="0.538")), results)
+    assert any("lap_mean test" in p for p in problems)
+
+
+def test_a_malformed_table_row_is_reported_not_raised(tmp_path):
+    results = write_results(tmp_path)
+    problems = check_report(report(table_cell="0.904/0.904"), results)
+    assert any("malformed table row" in p for p in problems)
+    text = report().replace("| LR | test | 12 | 0 | 0 |", "| LR | test | twelve | 0 |")
+    assert any("claims" in p or "malformed" in p for p in check_report(text, results))

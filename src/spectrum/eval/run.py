@@ -123,8 +123,13 @@ def _read_cache(path: Path, binding: str) -> dict[str, Any] | None:
     try:
         with np.load(path) as z:
             meta = json.loads(str(z["meta"]))
-            # A fit made from uncommitted code can't be tied to any commit, so it is never reused.
-            if meta.get("binding") != binding or meta.get("fit_dirty") is True:
+            # A fit that can't be tied to a clean commit (dirty tree, or no git at all) is never
+            # reused. Entries without the keys predate provenance (f605da2) and stay valid.
+            if (
+                meta.get("binding") != binding
+                or meta.get("fit_dirty") is True
+                or meta.get("fit_sha") == "unknown"
+            ):
                 return None
             return {**meta, **{s: np.array(z[s]) for s in EVAL_SETS}}
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):

@@ -1,6 +1,6 @@
 # Low-Resolution Deepfake Face Detection with Multi-Scale DCT and Frozen ViT Features
 
-**Report, 2026-12-10.** Sections 1–5 describe the data, conditions and features; section 6 reports the full evaluation (12 conditions × 4 feature sets × 2 heads × 3 seeds, test and cross-dataset). Every number in section 6 is read from `results/`; `spectrum report check` verifies them (section 8).
+**Report, 2026-12-10.** Sections 1–5 describe the data, conditions and features; section 6 reports the full evaluation (12 conditions × 4 feature sets × 2 heads × 3 seeds, test and cross-dataset). Every number in section 6 is read from `results/`; `spectrum report check` recomputes the tables (section 8).
 
 ## 1. Question
 
@@ -142,7 +142,7 @@ Figures (each with a CSV of the plotted values in `results/figures/`): `auc_vs_r
 - **CLIP is the strongest single branch** in every condition (0.851–0.979), ahead of ImageNet ViT (0.824–0.916) and DCT (0.727–0.798).
 - **Resolution matters more than compression.** CLIP rises from 0.851–0.927 at 32 px to 0.961–0.979 at 128 px. Compression hurts mainly at low resolution: at 32 px CLIP falls from 0.923 / 0.927 (no extra compression) to 0.860 / 0.851 (q50), at 128 px only from 0.972 / 0.979 to 0.961 / 0.969.
 - **The DCT branch carries real signal** (0.727–0.798, far above the 0.527 shortcut baseline in 6.5) but much less than either ViT.
-- **The MLP adds little over logistic regression.** On test the two heads are within 0.014 in every cell (largest gap: DCT at r128_qnone, 0.784 vs 0.798). On xtest the gaps reach about 0.03 in both directions (CLIP at r128_q90: 0.630 vs 0.664).
+- **The MLP adds little over logistic regression.** On test the two heads differ by at most 0.013 in every cell (largest gap: DCT at r128_qnone, 0.784 vs 0.798). On xtest the gaps reach about 0.03 in both directions (CLIP at r128_q90: 0.630 vs 0.664).
 
 ![AUC per condition](results/figures/auc_heatmap.png)
 
@@ -160,14 +160,15 @@ Under the pre-registered rule (48 claims = 12 conditions × 2 heads × 2 eval se
 | MLP | test | 0 | 11 | 1 |
 | MLP | xtest | 0 | 11 | 1 |
 
-- **The gains are tiny.** Where logistic regression claims "fusion better" on test, the mean ΔAUC is 0.0009–0.0032. That is statistically detectable on 10,000 test images and practically irrelevant.
+- **The gains are small.** Where logistic regression claims "fusion better", the mean ΔAUC is 0.0009–0.0032 on test (detectable on 10,000 images, practically irrelevant) and 0.0038–0.0128 on xtest (around 0.01 at its largest, on a base AUC near 0.6).
+- **Three cells point the other way:** logistic regression at r32_qnone on xtest (−0.0054), and the MLP at r128_q75 on test (−0.0021) and r64_qnone on xtest (−0.0237).
 - **The LR claims are single-fit claims.** Logistic regression is deterministic, so "all three seeds agree" checks bootstrap noise, not training variability.
 - **The MLP shows why seeds matter.** On xtest, single MLP seeds often have tight CIs on *opposite* sides of 0 (r32_qnone: ΔAUC −0.024, +0.029 and −0.030 for the three seeds, each with a CI excluding 0). Per-seed bootstrap CIs understate MLP uncertainty; requiring every seed to agree is what keeps that variance out of the claims, and no MLP "fusion better" claim survives it.
 - **Multiplicity.** The rule was applied at 95 % per claim with no correction across the 48 claims. With a Holm correction:
-  - **Two-sided, as pre-registered: no claim survives.** With 1,000 bootstrap resamples the smallest attainable two-sided p-value is 2/1001 ≈ 0.002, above Bonferroni's first threshold 0.05/48 ≈ 0.00104, so the bootstrap resolution alone rules out a family-wise claim at this size.
-  - **One-sided for "fusion better" (post hoc, not pre-registered): 7 of the 15 LR claims survive** (test: r128_qnone, r128_q90; xtest: r32_q75, r32_q50, r64_q75, r128_q90, r128_q50). None of the three "fusion worse" cells survives.
+  - **Two-sided (the direction-free form of the pre-registered rule; no multiplicity correction was pre-registered): no claim can survive.** With 1,000 bootstrap resamples the smallest attainable two-sided p-value is 2/1001 ≈ 0.002, above Holm's first threshold 0.05/48 ≈ 0.00104. This null result follows from the number of resamples, not from the data.
+  - **One-sided (post hoc, not pre-registered): 7 of the 15 LR "fusion better" claims survive** (test: r128_qnone, r128_q90; xtest: r32_q75, r32_q50, r64_q75, r128_q90, r128_q50). All seven sit exactly at the resolution floor (every resample favoured fusion, p = 1/1001), so this count is also limited by the bootstrap: with fewer than 960 resamples none could survive. None of the three "fusion worse" cells survives (`holm_worse` in `claims.csv`).
 
-**Answer:** DCT statistics add a consistent but negligible amount to CLIP with a linear head, and nothing detectable with the MLP. Fusion is not worth its cost here.
+**Answer:** with a linear head, DCT statistics add a small amount to CLIP in most conditions (up to 0.0032 AUC on test, up to 0.0128 on xtest), with one cell worse. With the MLP there is no detectable gain, and two cells are worse. Fusion is not worth its cost here.
 
 ### 6.4 Cross-dataset (FFHQ / StyleGAN)
 
@@ -191,7 +192,8 @@ Under the pre-registered rule (48 claims = 12 conditions × 2 heads × 2 eval se
 | r128_q50 | 0.526 / 0.526 | 0.547 / 0.561 | 0.614 / 0.623 | 0.619 / 0.640 |
 
 - **Every model drops sharply:** CLIP to 0.554–0.696, dct + clip to 0.551–0.699, ImageNet to 0.514–0.609, DCT to 0.526–0.587.
-- **Resolution still helps the ViTs** on xtest (CLIP LR 0.628 → 0.669 at no extra compression from 32 to 128 px) but **hurts DCT** (0.571 → 0.529): its frequency cues are specific to the primary dataset.
+- **Resolution still helps CLIP** on xtest (LR 0.628 → 0.669 at no extra compression from 32 to 128 px), not ImageNet (LR 0.609 → 0.590), and it **hurts DCT** (0.571 → 0.529): DCT's higher-frequency cues are specific to the primary dataset.
+- **At 32 px with extra JPEG compression, DCT alone is the best xtest branch** in 5 of the 6 head × quality cells (e.g. r32_q75 MLP: DCT 0.587 vs CLIP 0.561). The margins are small and every value is near 0.58, so this is a weak cross-dataset signal rather than a usable detector.
 
 **The errors are one-sided.** Per-class rates at the val threshold (mean of 3 seeds; min–max over the 12 conditions):
 
@@ -206,9 +208,9 @@ Under the pre-registered rule (48 claims = 12 conditions × 2 heads × 2 eval se
 | dct+clip | lr | 0.726–0.929 | 0.827–0.917 | 0.853–0.947 | 0.126–0.358 |
 | dct+clip | mlp | 0.752–0.933 | 0.782–0.918 | 0.793–0.921 | 0.114–0.403 |
 
-On test both classes are recognised at similar rates. On xtest every model calls almost every fake "fake" and most reals "fake" too: at most 0.468 of FFHQ reals are recognised in any condition. The val threshold does not transfer across datasets for any feature set, DCT included.
+On test both classes are recognised at similar rates. On xtest every model calls most fakes "fake" (TPR 0.752–0.989) and most reals "fake" too: the seed-mean TNR is at most 0.468 in any condition. The val threshold does not transfer across datasets for any feature set, DCT included.
 
-**Error analysis.** The 48 most confident failures of dct + clip MLP (seed 0, r64_q75; 12 false positives and 12 false negatives on each eval set, all scored ≈ 0 or ≈ 1) were inspected visually:
+**Error analysis (exploratory: a visual inspection, not stored in `results/`).** The 48 most confident failures of dct + clip MLP (seed 0, r64_q75; 12 false positives and 12 false negatives on each eval set, all scored ≈ 0 or ≈ 1) were inspected visually:
 - **test, reals called fake:** tight, blurred or partly cropped web-photo faces, some grayscale or off-centre.
 - **test, fakes called real:** scenes with several people and small or off-centre faces, consistent with face swaps where the swapped face is a small part of the image. Their `lap_mean` spans the same range as correct cases, so this is not the sharpness shortcut.
 - **xtest, reals called fake:** centred, aligned, well-lit portraits, the FFHQ style. The model appears to treat a clean, aligned portrait as a fake cue learned from the primary set, a framing or domain shortcut rather than a generator artefact.
@@ -238,13 +240,13 @@ So the xtest number measures domain shift (framing, alignment, compression, the 
 **The control fails its pre-registered rule at r128_q50**, on one fit of 120 (0.6042 > 0.60). The failure is recorded as such. The evidence says chance, not a leak:
 - the mean is unbiased in every condition, and every interval covers 0.5;
 - 60 further permutations at r128_q50 (exploratory: not part of the rule and not stored in `results/`) gave a mean of 0.492 with 1 fit in 60 above 0.60, and a mean shuffled-val AUC of 0.504; a leak would shift both;
-- the spread of shuffled fits grows with the strength of the real signal, consistent with a noise-fitted direction occasionally aligning with it.
+- the spread of shuffled fits tends to be larger at 64–128 px than at 32 px, so the r128_q50 condition is among the likeliest to produce one extreme fit by chance.
 
 The per-fit bound itself was the weak part of the design. Applied 120 times without correction, it has about a 40 % chance of at least one false alarm on a clean pipeline (normal approximation using each condition's observed shuffle SD, 0.017–0.046).
 
 ### 6.6 Answers
 1. **How much signal survives?** A lot, in distribution: at 32 px and q50 CLIP still reaches test AUC 0.860 / 0.851 (LR / MLP), and at 128 px 0.961–0.979 across all JPEG levels.
-2. **Do DCT statistics help?** On their own they carry real but modest signal (0.727–0.798). Fused with CLIP they add at most a few thousandths of AUC, detectable only with a linear head and not robust to a family-wise correction.
+2. **Do DCT statistics help?** On their own they carry real but modest signal (0.727–0.798). Fused with CLIP they add up to 0.0032 AUC on test and 0.0128 on xtest with a linear head, and nothing detectable with the MLP. A family-wise two-sided test can't confirm any of it at 1,000 resamples; one-sided (post hoc), 7 of the 15 linear claims hold.
 3. **How far does performance drop cross-dataset?** To 0.514–0.699 AUC, with most real FFHQ faces classified as fake at the val threshold. The models learned the primary dataset's characteristics, framing included, more than generator-agnostic artefacts.
 
 ### 6.7 Preliminary DCT-only scorer (demo)
@@ -267,7 +269,7 @@ Built before the evaluation for the demo; one seed, no CIs, the original C grid 
 - **Cross-dataset shift is confounded.** xtest differs from the primary set in generator, framing/alignment, compression (about q95 vs q75) and noise (section 2.4); the drop can't be attributed to the generator alone.
 - **Thresholds don't transfer.** The val threshold misclassifies most FFHQ reals; any deployment would need per-domain calibration.
 - **Multiplicity and bootstrap resolution.** The fusion claims use a per-claim 95 % rule over 48 claims; with 1,000 resamples no two-sided claim can survive a family-wise correction (section 6.3).
-- **Logistic-regression claims are single-fit claims**; MLP seed-to-seed variance exceeds the per-seed bootstrap CI.
+- **Logistic-regression claims are single-fit claims**; on xtest, MLP seed-to-seed variance exceeds the per-seed bootstrap CI.
 - **The label-shuffle control failed its pre-registered per-fit bound once** (section 6.5); recorded as failed, explained by evidence, not re-specified.
 - **Hyperparameter grid edge:** the DCT MLP chose the largest α (1) in 33 of 36 fits. DCT MLP and DCT LR AUCs are close in every condition (section 6.2), so a larger α is unlikely to change any conclusion; the grid was not extended.
 - **Fixed backbones:** no fine-tuning, video, or adversarial robustness. All of these are out of scope.
@@ -275,4 +277,4 @@ Built before the evaluation for the demo; one seed, no CIs, the original C grid 
 ## 8. Reproduction
 The full command sequence is in the [README](README.md#commands): download → build → degrade → features dct / vit → validate → eval run → eval controls → eval deltas → report plots. Every stage is deterministic and resumable. With the same inputs and package versions, the manifest and all image arrays are byte-identical, and the evaluation reproduces bit-identical metrics (re-fitted from scratch once, phase 04). `results/runs/` records the config, commit and per-fit log of each run; every fit records the commit that produced it.
 
-`spectrum report plots` regenerates every figure and `results/figures/claims.csv`. `spectrum report check` verifies sections 6–7 against `results/`: the AUC, preliminary and claims tables are recomputed cell by cell, and every other decimal must equal some value in the result files at the precision shown (a few protocol constants and the two labelled exploratory figures are exempt). The prose rule is a membership test, so a wrong number that happens to equal another result value would pass; tables are not subject to that gap.
+`spectrum report plots` regenerates every figure and `results/figures/claims.csv`. `spectrum report check` checks sections 6–7 against `results/`. Every table in section 6 (AUC, class rates, claims counts, label shuffle, preliminary scorer) and the `lap_mean` line are recomputed exactly. Every other decimal with two or more places only has to equal *some* value in the result files at the precision shown (a few protocol constants and the labelled exploratory figures are exempt). That prose test is weak: at three decimals most plausible values exist somewhere in the results, so it catches typos in rare values but not a wrong number in a sentence. Integers, percentages and ranges in prose are not checked; they were verified by hand.

@@ -27,7 +27,7 @@ def test_claim_needs_every_seed(los, his, verdict):
 
 def test_deltas_rows_best_single_and_values(eval_pipeline, tmp_path):
     cfg, df, _ = eval_pipeline
-    run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, log=lambda _: None)
     out = run_deltas(cfg, df, log=lambda _: None)
     n_cond, n_seed = len(cfg.conditions), len(cfg.eval.seeds)
     assert out.height == n_cond * 2 * 2 * len(SINGLES) * n_seed
@@ -65,7 +65,7 @@ def test_deltas_rows_best_single_and_values(eval_pipeline, tmp_path):
 
 def test_cli_eval_deltas(eval_pipeline, tmp_path):
     cfg, df, cfg_path = eval_pipeline
-    run_eval(cfg, df, repo_root=tmp_path, log=lambda _: None)
+    run_eval(cfg, df, log=lambda _: None)
     out = runner.invoke(app, ["-c", str(cfg_path), "eval", "deltas"])
     assert out.exit_code == 0, out.output
     assert "deltas.parquet" in out.output

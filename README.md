@@ -8,11 +8,11 @@ Faces shared online are downsampled and recompressed, which destroys many of the
 
 ## Results in brief
 
-Full numbers, figures, controls and caveats: [`REPORT.md`](REPORT.md) section 6 (every number there is checked against `results/` by `spectrum report check`).
+Full numbers, figures, controls and caveats: [`REPORT.md`](REPORT.md) section 6 (its tables are recomputed from `results/` by `spectrum report check`).
 
 - **In distribution, frozen CLIP is a strong detector:** held-out test AUC 0.851–0.979 across the 12 conditions, ahead of ImageNet ViT (0.824–0.916) and the DCT features alone (0.727–0.798).
 - **Resolution matters more than JPEG quality:** at 128 px CLIP stays at 0.961–0.979 down to q50; at 32 px it falls to 0.851–0.860 at q50.
-- **DCT adds almost nothing to CLIP:** fusing them gains 0.0009–0.0032 AUC where the pre-registered rule detects a gain (logistic regression only), and nothing with an MLP head. No fusion claim survives a two-sided family-wise correction.
+- **DCT adds little to CLIP:** with logistic regression, fusing them gains 0.0009–0.0032 AUC on test and 0.0038–0.0128 on the cross-dataset test where the pre-registered rule detects a gain; with an MLP head there is no detectable gain, and three cells across both heads are slightly worse. 1,000 bootstrap resamples are too few for any claim to pass a two-sided family-wise correction.
 - **Cross-dataset generalisation is poor:** on FFHQ/StyleGAN every model falls to 0.514–0.699 AUC, and at the threshold chosen on validation most real FFHQ faces are classified as fake. The models learned the training dataset's characteristics, framing included.
 - **Controls:** the shuffled-label control averages ≈ 0.5 in every condition but failed its pre-registered per-fit bound once (one fit of 120 at 0.6042); the evidence points to chance, not leakage.
 

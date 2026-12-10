@@ -462,7 +462,7 @@ def _delta_forest(deltas: pl.DataFrame, out: Path) -> list[Path]:
     )
     fig.suptitle(
         f"Paired {DELTA}AUC of dct+clip over the best single branch (chosen on val); "
-        "one row per seed, 95 % paired cluster-bootstrap CI",
+        "one row per seed, 95 % paired cluster-bootstrap CI; x scales differ per panel",
         fontsize=10,
         color=TEXT,
         x=0.02,
@@ -508,7 +508,8 @@ def claims_table(deltas: pl.DataFrame, n_boot: int, alpha: float = 0.05) -> pl.D
 
     A claim needs every seed to agree (intersection-union), so its p-value is the largest
     per-seed bootstrap p, with the add-one correction (k + 1) / (B + 1). Holm runs over all
-    claims, two-sided (as pre-registered in D-017) and one-sided for "fusion better" (post hoc).
+    claims, two-sided (the direction-free form of D-017's per-claim rule) and one-sided in each
+    direction (post hoc).
     With B resamples no p falls below 1 / (B + 1), which caps what a correction can confirm."""
     best = deltas.filter(pl.col("best_single"))
     t = (
@@ -531,6 +532,7 @@ def claims_table(deltas: pl.DataFrame, n_boot: int, alpha: float = 0.05) -> pl.D
     return t.with_columns(
         pl.Series("holm_two_sided", holm(t["p_two_sided"].to_numpy(), alpha)),
         pl.Series("holm_better", holm(t["p_better"].to_numpy(), alpha)),
+        pl.Series("holm_worse", holm(t["p_worse"].to_numpy(), alpha)),
     )
 
 
