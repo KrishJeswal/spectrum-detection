@@ -297,3 +297,14 @@ def test_git_state_unknown_inside_an_ignored_folder(tmp_path):
     pkg.mkdir(parents=True)
     assert run_mod.git_state(pkg) == {"sha": "unknown", "dirty": None}
     assert len(run_mod.git_state(tmp_path)["sha"]) == 40
+
+
+def test_metrics_carry_class_rates_consistent_with_accuracy(eval_pipeline, tmp_path):
+    cfg, df, _ = eval_pipeline
+    out, _ = run_eval(cfg, df, feature_sets=["dct"], repo_root=tmp_path, log=lambda _: None)
+    for r in out.iter_rows(named=True):
+        y = Split.of(df).labels[Split.of(df).rows[r["eval_set"]]]
+        pos = float(y.mean())
+        assert 0 <= r["tpr"] <= 1
+        assert 0 <= r["tnr"] <= 1
+        assert r["acc"] == pytest.approx(pos * r["tpr"] + (1 - pos) * r["tnr"])

@@ -17,6 +17,7 @@ from spectrum.config import Condition, Config
 from spectrum.data.manifest import file_sha256, id_hash
 from spectrum.eval.bootstrap import bootstrap_ci, cluster_weights
 from spectrum.eval.heads import HEADS, Fit, Grid, fit_head, score, standardise
+from spectrum.eval.metrics import class_rates
 from spectrum.features.store import (
     FeatureError,
     feature_path,
@@ -382,6 +383,7 @@ def run_eval(
                         "seed": rec["seed"],
                         "eval_set": s,
                         **{m: ci[m] for m in METRIC_COLUMNS},
+                        **class_rates(split.labels[idx], rec[s], rec["threshold"]),
                         "val_auc": rec["val_auc"],
                         "threshold": rec["threshold"],
                         "params": json.dumps(rec["params"], sort_keys=True),

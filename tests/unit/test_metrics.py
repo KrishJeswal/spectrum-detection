@@ -117,3 +117,15 @@ def test_youden_threshold_maximises_tpr_minus_fpr():
 def test_bad_input(y, s, match):
     with pytest.raises(ValueError, match=match):
         auc(y, s)
+
+
+def test_class_rates_at_threshold():
+    from spectrum.eval.metrics import class_rates
+
+    y = np.array([0, 0, 0, 0, 1, 1])
+    s = np.array([0.1, 0.6, 0.7, 0.2, 0.9, 0.3])
+    r = class_rates(y, s, 0.5)
+    assert r["tpr"] == pytest.approx(0.5)
+    assert r["tnr"] == pytest.approx(0.5)
+    assert class_rates(y, s, 0.6)["tnr"] == pytest.approx(0.5)
+    assert class_rates(y, s, 0.61)["tnr"] == pytest.approx(0.75)

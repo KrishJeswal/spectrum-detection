@@ -75,6 +75,12 @@ def accuracy(y: np.ndarray, s: np.ndarray, threshold: float, w: np.ndarray | Non
     return float(_one(y, s, w, threshold)["acc"][0])
 
 
+def class_rates(y: np.ndarray, s: np.ndarray, threshold: float) -> dict[str, float]:
+    """True-positive rate on fakes (label 1) and true-negative rate on reals at `threshold`."""
+    pred = s >= threshold
+    return {"tpr": float(pred[y == 1].mean()), "tnr": float((~pred[y == 0]).mean())}
+
+
 def youden_threshold(y: np.ndarray, s: np.ndarray) -> float:
     """Score threshold (predict positive when s >= t) maximising TPR - FPR; highest on ties."""
     y, s = _check(y, s)
