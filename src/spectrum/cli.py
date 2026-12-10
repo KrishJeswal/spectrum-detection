@@ -389,6 +389,28 @@ def report_plots(ctx: typer.Context) -> None:
         typer.echo(str(path))
 
 
+@report_app.command("check")
+def report_check(
+    ctx: typer.Context,
+    report: Annotated[Path, typer.Option("--report", help="Report to check.")] = Path("REPORT.md"),
+) -> None:
+    """Check that every number in REPORT.md sections 6-7 traces to results/."""
+    from spectrum.report_check import ReportCheckError, check_report
+
+    cfg: Config = ctx.obj
+    try:
+        text = report.read_text(encoding="utf-8")
+        problems = check_report(text, cfg.paths.results, cfg.eval.n_bootstrap)
+    except (ReportCheckError, OSError) as e:
+        typer.echo(f"report check failed: {e}", err=True)
+        raise typer.Exit(code=2) from None
+    for problem in problems:
+        typer.echo(problem)
+    if problems:
+        raise typer.Exit(code=1)
+    typer.echo(f"{report}: every number in sections 6-7 traces to {cfg.paths.results}/")
+
+
 @report_app.command("dct")
 def report_dct(
     ctx: typer.Context,
