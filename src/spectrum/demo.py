@@ -263,6 +263,8 @@ def ac_figure(result: dict[str, Any]):
     return fig
 
 
+FAVICON = Path(__file__).with_name("favicon.png")
+
 # Hugging Face shows the app in an iframe that grows to fit its content, so anything sized in vh
 # grows with it without end. Embedded pages use a fixed height unit instead.
 HEAD = """<script>
@@ -426,7 +428,7 @@ def launch(app, **kwargs: Any) -> None:
     # Gradio 6 takes theme and css at launch time, not in the Blocks constructor.
     # Spaces turn SSR on by default, and its client-side router breaks the landing page's links to
     # the demo: the URL changes but the page doesn't.
-    app.launch(theme=_theme(), css=CSS, head=HEAD, ssr_mode=False, **kwargs)
+    app.launch(theme=_theme(), css=CSS, head=HEAD, ssr_mode=False, favicon_path=FAVICON, **kwargs)
 
 
 def default_scorer_path(figures_dir: Path) -> Path:
