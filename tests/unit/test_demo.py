@@ -311,4 +311,6 @@ def test_launch_disables_ssr_even_when_the_environment_enables_it(monkeypatch):
     launch(FakeApp(), server_port=7861)
     assert seen["ssr_mode"] is False
     assert seen["server_port"] == 7861
-    assert Path(seen["favicon_path"]).is_file()
+    favicon = seen["favicon_path"]
+    assert isinstance(favicon, str | Path)
+    assert Path(favicon).is_file()
