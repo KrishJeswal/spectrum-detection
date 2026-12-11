@@ -2,7 +2,7 @@
 
 Detecting deepfake faces at low resolution (32–128 px) with multi-scale DCT frequency features and frozen Vision Transformer features.
 
-**[Live demo](https://huggingface.co/spaces/Krishj210/spectrum-detection)** · [README](README.md) (setup and commands) · [Report](REPORT.md) (full results and limitations)
+**[Live demo](https://krishj210-spectrum-detection.hf.space)** · [README](README.md) (setup and commands) · [Report](REPORT.md) (full results and limitations)
 
 ## The question
 
@@ -94,7 +94,7 @@ Average real and fake spectra almost overlap. They differ by about 0.05 log unit
 
 ## Demo
 
-The [live demo](https://huggingface.co/spaces/Krishj210/spectrum-detection) takes a cropped face, a resolution and a JPEG quality. It shows the degraded face, the fake probability from the DCT + CLIP logistic regression for that setting, and the face's DCT spectrum against the real and fake averages. Given the cross-dataset results, a score on your own photo means little.
+The [live demo](https://krishj210-spectrum-detection.hf.space) takes a cropped face, a resolution and a JPEG quality. It shows the degraded face, the fake probability from the DCT + CLIP logistic regression for that setting, and the face's DCT spectrum against the real and fake averages. Given the cross-dataset results, a score on your own photo means little.
 
 ## Limitations
 
