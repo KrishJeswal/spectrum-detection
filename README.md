@@ -1,12 +1,12 @@
 # Spectrum-Detection
 
-**[Live demo on Hugging Face Spaces](https://huggingface.co/spaces/Krishj210/spectrum-detection)** · [Project summary](SUMMARY.md) · [Full report](REPORT.md)
+**[Live demo on Hugging Face Spaces](https://krishj210-spectrum-detection.hf.space)** · [Project summary](SUMMARY.md) · [Full report](REPORT.md)
 
 Low-resolution deepfake face detection with **multi-scale DCT frequency features** and **frozen Vision Transformer features**, evaluated across controlled resolution × JPEG-quality degradations.
 
 Faces shared online are downsampled and recompressed, which destroys many of the pixel-level traces detectors rely on. This project asks whether cheap, interpretable DCT statistics still carry real-vs-fake signal at 32–128 px, and whether they add anything to frozen CLIP / ImageNet ViT features. The value is the evaluation: one shared pipeline, leakage-safe splits, an ablation over feature sets × classifier heads × 12 conditions, a cross-dataset test, and honest uncertainty (cluster-bootstrap CIs over 3 seeds).
 
-> **Status (2026-12-10):** complete. The results and their analysis are in [`REPORT.md`](REPORT.md), and the [live demo](https://huggingface.co/spaces/Krishj210/spectrum-detection) scores faces with the evaluated DCT + CLIP model.
+> **Status (2026-12-10):** complete. The results and their analysis are in [`REPORT.md`](REPORT.md), and the [live demo](https://krishj210-spectrum-detection.hf.space) scores faces with the evaluated DCT + CLIP model.
 
 ## Results in brief
 
@@ -102,7 +102,7 @@ Every stage is resumable: complete, valid outputs are skipped. Writes are atomic
 
 ## Demo
 
-Try it at **[huggingface.co/spaces/Krishj210/spectrum-detection](https://huggingface.co/spaces/Krishj210/spectrum-detection)**. It runs on the free ZeroGPU tier, so it may take a moment to wake and has a daily quota per visitor.
+Try it at **[krishj210-spectrum-detection.hf.space](https://krishj210-spectrum-detection.hf.space)**. It runs on the free ZeroGPU tier, so it may take a moment to wake and has a daily quota per visitor.
 
 To run it locally, `uv run --group demo spectrum demo run` (or `python demo/app.py`) serves a landing page at `/` and the demo on its own page at `/demo`. Upload a photo cropped to one face and choose a resolution and JPEG quality. You get:
 - the face exactly as the classifier for that setting receives it;
@@ -161,4 +161,4 @@ CI (GitHub Actions) runs lint, type check and the fast suite on ubuntu and windo
 | 05 | DCT branch integration | done |
 | 04 | Evaluation: 4 feature sets × {LR, MLP} × 12 conditions, 3 seeds, bootstrap CIs, paired ΔAUC | done |
 | 06 | Report | done ([`REPORT.md`](REPORT.md)) |
-| 07 | Demo + Hugging Face Spaces deploy | done ([live](https://huggingface.co/spaces/Krishj210/spectrum-detection)) |
+| 07 | Demo + Hugging Face Spaces deploy | done ([live](https://krishj210-spectrum-detection.hf.space)) |

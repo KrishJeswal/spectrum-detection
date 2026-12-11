@@ -89,6 +89,7 @@ def test_space_is_self_contained(tmp_path):
     assert not any("__pycache__" in r for r in rel)
     card = (out / "README.md").read_text(encoding="utf-8")
     assert "sdk: gradio" in card
+    assert "header: mini" in card
     assert "sdk_version: 6.32.0" in card
     assert "test AUC 0.86-0.97" in card
     assert "0.56-0.67 on a different dataset" in card

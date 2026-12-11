@@ -70,6 +70,7 @@ sdk_version: {gradio}
 python_version: "3.12"
 app_file: app.py
 pinned: false
+header: mini
 short_description: Low-res deepfake face detection with DCT and ViT features
 ---
 
